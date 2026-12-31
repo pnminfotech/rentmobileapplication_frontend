@@ -11,8 +11,8 @@ import SecurityPinModal from "../../src/components/SecurityPinModal";
 import {
   getBillingTransactions,
   getOrganizations,
-  getOrganizationVacantUnits,
-  removeOrganizationVacantUnit,
+  getOrganizationSupportUnits,
+  retireOrganizationUnit,
   updateOrganizationStatus,
 } from "../../src/api/saasApi";
 
@@ -123,7 +123,7 @@ export default function OrganizationDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [action, setAction] = useState("");
   const [pendingStatus, setPendingStatus] = useState("");
-  const [vacantUnits, setVacantUnits] = useState([]);
+  const [supportUnits, setSupportUnits] = useState([]);
   const [pendingUnitRemoval, setPendingUnitRemoval] = useState(null);
   const [error, setError] = useState("");
 
@@ -133,12 +133,12 @@ export default function OrganizationDetailScreen() {
       const [organizations, txnData, vacantData] = await Promise.all([
         getOrganizations(),
         getBillingTransactions({ limit: 100 }),
-        getOrganizationVacantUnits(id),
+        getOrganizationSupportUnits(id),
       ]);
       const current = (Array.isArray(organizations) ? organizations : []).find((item) => String(item._id) === String(id));
       setOrganization(current || null);
       setTransactions((Array.isArray(txnData) ? txnData : []).filter((txn) => String(txn.organizationId?._id || txn.organizationId) === String(id)));
-      setVacantUnits(Array.isArray(vacantData) ? vacantData : []);
+      setSupportUnits(Array.isArray(vacantData) ? vacantData : []);
     } catch (err) {
       setError(err.response?.data?.message || "Unable to load organization.");
     } finally {
@@ -165,10 +165,10 @@ export default function OrganizationDetailScreen() {
     }
   }
 
-  async function removeVacantUnit(target, securityPin) {
+  async function retireUnit(target, securityPin) {
     try {
       setAction(`remove-${target.id}`);
-      await removeOrganizationVacantUnit(organization._id, target.unitId, {
+      await retireOrganizationUnit(organization._id, target.unitId, {
         kind: target.kind,
         bedNo: target.bedNo || "",
         reason: "Customer requested a unit reduction through support",
@@ -176,7 +176,13 @@ export default function OrganizationDetailScreen() {
       });
       setPendingUnitRemoval(null);
       await loadData();
-      Alert.alert("Unit removed", "The vacant unit was removed and the customer's subscription count has been updated.");
+      const occupied = target.occupancy === "occupied";
+      Alert.alert(
+        occupied ? "Occupied unit removed" : "Unit removed",
+        occupied
+          ? "The tenant was moved to former records from today. Their documents, rents and payments are retained."
+          : "The vacant unit was removed and the customer's subscription count has been updated."
+      );
     } catch (err) {
       Alert.alert("Unable to remove unit", err.response?.data?.message || "Please try again.");
     } finally {
@@ -303,11 +309,14 @@ export default function OrganizationDetailScreen() {
         </View>
       </Section>
 
-      <Section title="Support: reduce vacant units">
-        <Text style={styles.supportHint}>Use this only after a customer asks support to reduce units. Occupied units are not shown and cannot be removed.</Text>
-        {!vacantUnits.length ? <Text style={styles.empty}>No vacant units available for removal.</Text> : vacantUnits.map((unit) => (
+      <Section title="Support: reduce units">
+        <Text style={styles.supportHint}>Use this after a customer requests a unit reduction. Removing an occupied unit ends the current stay today. Tenant history, payments and documents remain saved.</Text>
+        {!supportUnits.length ? <Text style={styles.empty}>No units available for removal.</Text> : supportUnits.map((unit) => (
           <View key={unit.id} style={styles.vacantRow}>
-            <View style={styles.vacantCopy}><Text style={styles.vacantTitle}>{supportUnitLabel(unit)}</Text><Text style={styles.vacantMeta}>{unit.propertyType === "bed" ? "Vacant bed" : `Vacant ${unit.propertyType === "shop" ? "shop" : "room"}`}</Text></View>
+            <View style={styles.vacantCopy}>
+              <Text style={styles.vacantTitle}>{supportUnitLabel(unit)}</Text>
+              <Text style={styles.vacantMeta}>{unit.occupancy === "occupied" ? `Occupied${unit.occupants?.length ? ` • ${unit.occupants.map((tenant) => tenant.name).join(", ")}` : ""}` : `Vacant ${unit.propertyType === "bed" ? "bed" : unit.propertyType === "shop" ? "shop" : "room"}`}</Text>
+            </View>
             <Pressable onPress={() => setPendingUnitRemoval(unit)} disabled={Boolean(action)} style={styles.removeButton}><Trash2 size={15} color={COLORS.red} /><Text style={styles.removeButtonText}>Remove</Text></Pressable>
           </View>
         ))}
@@ -372,11 +381,11 @@ export default function OrganizationDetailScreen() {
     />
     <SecurityPinModal
       visible={Boolean(pendingUnitRemoval)}
-      title="Remove vacant unit"
-      message="This permanently removes the selected vacant unit and reduces the customer's subscription count. Enter your security PIN to continue."
+      title={pendingUnitRemoval?.occupancy === "occupied" ? "Remove occupied unit" : "Remove vacant unit"}
+      message={pendingUnitRemoval?.occupancy === "occupied" ? "This removes the unit today and ends the current tenant's stay. The tenant moves to former records, while their rent, payments and documents remain saved. Enter your security PIN to continue." : "This permanently removes the selected vacant unit and reduces the customer's subscription count. Enter your security PIN to continue."}
       loading={Boolean(pendingUnitRemoval && action === `remove-${pendingUnitRemoval.id}`)}
       onClose={() => setPendingUnitRemoval(null)}
-      onConfirm={(pin) => removeVacantUnit(pendingUnitRemoval, pin)}
+      onConfirm={(pin) => retireUnit(pendingUnitRemoval, pin)}
     />
     </View>
   );

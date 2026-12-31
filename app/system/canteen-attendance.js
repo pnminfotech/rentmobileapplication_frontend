@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useEffect } from "react";
 
 import {
   ActivityIndicator,
@@ -14,7 +14,7 @@ import {
   View,
 } from "react-native";
 
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useFocusEffect } from "expo-router/react-navigation";
 
 import * as FileSystem from "expo-file-system/legacy";
@@ -50,6 +50,7 @@ import { formatTenantUnit } from "../../src/utils/unitLabels";
 import { needsCanteenAttendance } from "../../src/utils/featureAccess";
 
 import { useResponsive } from "../../src/utils/responsive";
+import FormDateField, { toDateValue } from "../../src/components/FormDateField";
 
 import {
   systemShadow,
@@ -129,6 +130,14 @@ function shiftDay(date, amount) {
     date.getMonth(),
     date.getDate() + amount
   );
+}
+
+function shiftMonth(date, amount) {
+  return new Date(date.getFullYear(), date.getMonth() + amount, 1);
+}
+
+function monthLabel(date) {
+  return date.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 }
 
 function formatDate(date) {
@@ -554,12 +563,18 @@ function chooseShareOrDownload(file) {
 
 export default function CanteenAttendanceScreen() {
   const router = useRouter();
+  const { returnTo } = useLocalSearchParams();
 
   const responsive =
     useResponsive();
 
   const [date, setDate] =
     useState(new Date());
+
+  const [view, setView] = useState("day");
+  const [monthlyRows, setMonthlyRows] = useState([]);
+  const [monthLoading, setMonthLoading] = useState(false);
+  const [selectedMonthTenant, setSelectedMonthTenant] = useState("");
 
   const [meal, setMeal] =
     useState("breakfast");
@@ -638,6 +653,81 @@ export default function CanteenAttendanceScreen() {
       [date]
     );
 
+  const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+  useEffect(() => {
+    if (view !== "month") return undefined;
+    let active = true;
+    setError("");
+    setMonthLoading(true);
+    getCanteenAttendanceRange(monthRange(date))
+      .then((data) => {
+        if (!active) return;
+        setMonthlyRows(pivotMonthlyAttendance(Array.isArray(data?.rows) ? data.rows : []));
+      })
+      .catch((err) => {
+        if (active) setError(err?.response?.data?.message || "Unable to load monthly attendance.");
+      })
+      .finally(() => {
+        if (active) setMonthLoading(false);
+      });
+    return () => { active = false; };
+  }, [view, monthKey]);
+
+  const monthlyTenants = useMemo(() => {
+    const grouped = new Map();
+    const addDay = (row) => {
+      if (selectedProperty !== "all" && String(row.category || "").trim() !== selectedProperty) return;
+      const id = String(row.tenantId || row.tenantName);
+      if (!grouped.has(id)) grouped.set(id, { id, name: row.tenantName, phoneNo: row.phoneNo, category: row.category, unit: row.unit, days: [] });
+      const tenant = grouped.get(id);
+      const existing = tenant.days.find((day) => day.dateKey === row.dateKey);
+      if (existing) Object.assign(existing, row);
+      else tenant.days.push(row);
+    };
+    monthlyRows.forEach(addDay);
+    if (dateKey.slice(0, 7) === monthKey) {
+      rows.forEach((tenant) => addDay({
+        tenantId: tenant._id,
+        tenantName: tenant.name,
+        phoneNo: tenant.phoneNo,
+        category: tenant.category || "",
+        unit: formatTenantUnit(tenant),
+        dateKey,
+        [meal]: tenant.status || "",
+      }));
+    }
+    return Array.from(grouped.values()).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }, [monthlyRows, rows, selectedProperty, dateKey, monthKey, meal]);
+
+  const visibleMonthlyTenants = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return monthlyTenants;
+    return monthlyTenants.filter((tenant) => [tenant.name, tenant.phoneNo, tenant.category, tenant.unit].some((value) => String(value || "").toLowerCase().includes(needle)));
+  }, [monthlyTenants, query]);
+
+  const selectedMonthlyTenant = visibleMonthlyTenants.find((tenant) => tenant.id === selectedMonthTenant) || visibleMonthlyTenants[0];
+
+  const monthDays = useMemo(() => {
+    const [year, month] = monthKey.split("-").map(Number);
+    return Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => `${monthKey}-${String(index + 1).padStart(2, "0")}`);
+  }, [monthKey]);
+
+  const selectedTenantMonthSummary = useMemo(() => {
+    const counts = { present: 0, absent: 0, unmarked: 0 };
+    if (!selectedMonthlyTenant) return counts;
+    monthDays.forEach((key) => {
+      const day = selectedMonthlyTenant.days.find((item) => item.dateKey === key);
+      enabledMeals.forEach((item) => {
+        const status = day?.[item.value];
+        if (status === "present") counts.present += 1;
+        else if (status === "absent") counts.absent += 1;
+        else counts.unmarked += 1;
+      });
+    });
+    return counts;
+  }, [selectedMonthlyTenant, monthDays, enabledMeals]);
+
   /* ========================================================
      PROPERTY OPTIONS
   ======================================================== */
@@ -646,7 +736,7 @@ export default function CanteenAttendanceScreen() {
     useMemo(() => {
       return Array.from(
         new Set(
-          rows
+          [...rows, ...monthlyRows]
             .map((tenant) =>
               String(
                 tenant?.category ||
@@ -1411,22 +1501,20 @@ export default function CanteenAttendanceScreen() {
         <View style={styles.header}>
 
           <Pressable
-            onPress={() =>
-              router.replace(
-                "/system/more"
-              )
-            }
+            onPress={() => returnTo ? router.replace(String(returnTo)) : router.back()}
             style={
               styles.backButton
             }
           >
             <ArrowLeft
-              size={21}
+              size={22}
               color={
-                UI.blueDark
+                UI.navy
               }
             />
           </Pressable>
+
+          <View style={styles.headerIcon}><Utensils size={22} color="#3977EF" /></View>
 
           <View
             style={
@@ -1471,6 +1559,20 @@ export default function CanteenAttendanceScreen() {
             />
           }
         >
+
+          <View style={styles.viewToggle}>
+            {[{ key: "day", label: "Day view" }, { key: "month", label: "Month view" }].map((item) => (
+              <Pressable key={item.key} onPress={() => setView(item.key)} style={[styles.viewToggleButton, view === item.key && styles.viewToggleButtonActive]}>
+                <Text style={[styles.viewToggleText, view === item.key && styles.viewToggleTextActive]}>{item.label}</Text>
+              </Pressable>
+            ))}
+            <Pressable onPress={() => { setDate(new Date()); setSelectedProperty("all"); setQuery(""); setSelectedMonthTenant(""); }} style={styles.resetButton}>
+              <Text style={styles.resetText}>Reset</Text>
+            </Pressable>
+          </View>
+
+          {view === "day" ? (
+          <>
 
           {/* =================================================
               DATE
@@ -1566,6 +1668,14 @@ export default function CanteenAttendanceScreen() {
             </Pressable>
 
           </View>
+
+          <FormDateField
+            label="Choose attendance date"
+            value={toDateValue(date)}
+            onChange={(value) => { if (value) setDate(new Date(`${value}T12:00:00`)); }}
+            buttonStyle={styles.calendarButton}
+            textStyle={styles.calendarText}
+          />
 
           {/* =================================================
               MEAL
@@ -2574,11 +2684,13 @@ export default function CanteenAttendanceScreen() {
               </Text>
 
               <Pressable
-                onPress={() =>
-                  router.push(
-                    "/system/canteen-settings"
-                  )
-                }
+                onPress={() => router.push({
+                  pathname: "/system/canteen-settings",
+                  params: {
+                    returnTo: "/system/canteen-attendance",
+                    attendanceReturnTo: returnTo ? String(returnTo) : "/system",
+                  },
+                })}
                 style={
                   styles.setupButton
                 }
@@ -2778,7 +2890,7 @@ export default function CanteenAttendanceScreen() {
                                 tenant._id,
 
                               returnTo:
-                                "/system/canteen-attendance",
+                                `/system/canteen-attendance?returnTo=${encodeURIComponent(String(returnTo || "/system"))}`,
                             },
                           })
                         }
@@ -3043,6 +3155,77 @@ export default function CanteenAttendanceScreen() {
             </View>
           )}
 
+          </>
+          ) : (
+            <View style={styles.monthView}>
+              <View style={styles.monthPickerCard}>
+                <Pressable onPress={() => setDate((current) => shiftMonth(current, -1))} style={styles.dateArrow}>
+                  <ChevronLeft size={20} color={UI.blueDark} />
+                </Pressable>
+                <View style={styles.monthPickerCopy}>
+                  <Text style={styles.dateLabel}>ATTENDANCE MONTH</Text>
+                  <Text style={styles.dateText}>{monthLabel(date)}</Text>
+                </View>
+                <Pressable onPress={() => setDate((current) => shiftMonth(current, 1))} style={styles.dateArrow}>
+                  <ChevronRight size={20} color={UI.blueDark} />
+                </Pressable>
+              </View>
+
+              <View style={styles.monthCalendarField}>
+                <FormDateField label="Choose month" value={toDateValue(date)} onChange={(value) => { if (value) setDate(new Date(`${value}T12:00:00`)); }} buttonStyle={styles.calendarButton} textStyle={styles.calendarText} />
+              </View>
+
+              <Text style={styles.monthHint}>Choose a tenant to review each meal for every recorded day.</Text>
+              <View style={styles.monthSearchBox}><Search size={16} color={UI.blueDark} /><TextInput value={query} onChangeText={setQuery} placeholder="Search tenant, room or bed" placeholderTextColor={UI.muted} style={styles.monthSearchInput} />{query ? <Pressable onPress={() => setQuery("")}><X size={15} color={UI.muted} /></Pressable> : null}</View>
+              {properties.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthPropertyFilters}><Pressable onPress={() => setSelectedProperty("all")} style={[styles.monthPropertyChip, selectedProperty === "all" && styles.monthPropertyChipActive]}><Text style={[styles.monthPropertyText, selectedProperty === "all" && styles.monthPropertyTextActive]}>All properties</Text></Pressable>{properties.map((property) => <Pressable key={property} onPress={() => setSelectedProperty(property)} style={[styles.monthPropertyChip, selectedProperty === property && styles.monthPropertyChipActive]}><Text style={[styles.monthPropertyText, selectedProperty === property && styles.monthPropertyTextActive]}>{property}</Text></Pressable>)}</ScrollView> : null}
+              {monthLoading ? (
+                <View style={styles.loading}><ActivityIndicator size="large" color={UI.blueDark} /><Text style={styles.loadingText}>Loading monthly attendance…</Text></View>
+              ) : error ? (
+                <View style={styles.emptyCard}><Text style={styles.errorText}>{error}</Text></View>
+              ) : !monthlyTenants.length ? (
+                <View style={styles.emptyCard}><View style={styles.emptyIcon}><UsersRound size={22} color={UI.blueDark} /></View><Text style={styles.emptyTitle}>No attendance records</Text><Text style={styles.emptyText}>There are no canteen attendance records for {monthLabel(date)}.</Text></View>
+              ) : (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthTenantTabs}>
+                    {visibleMonthlyTenants.map((tenant) => {
+                      const active = (selectedMonthlyTenant?.id === tenant.id);
+                      return <Pressable key={tenant.id} onPress={() => setSelectedMonthTenant(tenant.id)} style={[styles.monthTenantTab, active && styles.monthTenantTabActive]}><Text numberOfLines={1} style={[styles.monthTenantTabText, active && styles.monthTenantTabTextActive]}>{tenant.name}</Text><Text style={[styles.monthTenantMeta, active && styles.monthTenantMetaActive]}>{tenant.days.length} recorded day{tenant.days.length === 1 ? "" : "s"}</Text></Pressable>;
+                    })}
+                  </ScrollView>
+
+                  {selectedMonthlyTenant ? (
+                    <View style={styles.monthTenantCard}>
+                      <View style={styles.monthTenantHeading}>
+                        <View style={styles.monthTenantAvatar}><Text style={styles.monthTenantAvatarText}>{tenantInitial(selectedMonthlyTenant.name)}</Text></View>
+                        <View style={styles.monthTenantHeadingCopy}><Text style={styles.monthTenantName}>{selectedMonthlyTenant.name}</Text><Text style={styles.monthTenantUnit}>{selectedMonthlyTenant.unit || selectedMonthlyTenant.category || "Canteen tenant"}</Text></View>
+                      </View>
+                      <View style={styles.monthSummary}><Text style={styles.monthSummaryText}>Present <Text style={styles.monthSummaryPresent}>{selectedTenantMonthSummary.present}</Text></Text><Text style={styles.monthSummaryText}>Absent <Text style={styles.monthSummaryAbsent}>{selectedTenantMonthSummary.absent}</Text></Text><Text style={styles.monthSummaryText}>Unmarked <Text style={styles.monthSummaryPending}>{selectedTenantMonthSummary.unmarked}</Text></Text></View>
+                      {monthDays.map((dateKey) => {
+                        const day = selectedMonthlyTenant.days.find((item) => item.dateKey === dateKey);
+                        return (
+                        <Pressable key={`${selectedMonthlyTenant.id}-${dateKey}`} onPress={() => { setDate(new Date(`${dateKey}T12:00:00`)); setView("day"); }} style={styles.monthDayRow}>
+                          <View style={styles.monthDayTop}><Text style={styles.monthDayDate}>{new Date(`${dateKey}T12:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" })}</Text><Text style={styles.monthDayOpen}>Open day ›</Text></View>
+                          <View style={styles.monthMealStatuses}>
+                            {enabledMeals.map((item) => {
+                              const status = day?.[item.value] || "";
+                              return <View key={item.value} style={[styles.monthMealStatus, status === "present" ? styles.monthMealPresent : status === "absent" ? styles.monthMealAbsent : styles.monthMealPending]}><Text style={[styles.monthMealStatusText, status === "present" ? styles.monthMealPresentText : status === "absent" ? styles.monthMealAbsentText : styles.monthMealPendingText]}>{item.label}: {status ? statusLabel(status) : "Not marked"}</Text></View>;
+                            })}
+                          </View>
+                        </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : <View style={styles.emptyCard}><Text style={styles.emptyText}>No tenants match this search.</Text></View>}
+                </>
+              )}
+
+              <View style={styles.exportRow}>
+                <Pressable disabled={Boolean(exporting)} onPress={exportMonthlyCsv} style={[styles.exportButton, exporting && styles.disabled]}><FileDown size={17} color={UI.blueDark} /><Text style={styles.exportText}>Monthly CSV</Text></Pressable>
+                <Pressable disabled={Boolean(exporting)} onPress={exportMonthlyPdf} style={[styles.exportButton, exporting && styles.disabled]}><FileText size={17} color={UI.blueDark} /><Text style={styles.exportText}>Monthly PDF</Text></Pressable>
+              </View>
+            </View>
+          )}
+
         </ScrollView>
 
       </View>
@@ -3075,7 +3258,7 @@ const styles = StyleSheet.create({
 
     alignSelf: "center",
 
-    paddingTop: 16,
+    paddingTop: 4,
   },
 
   scroller: {
@@ -3091,35 +3274,33 @@ const styles = StyleSheet.create({
   ======================================================== */
 
   header: {
-    minHeight: 58,
-    marginTop: 35,
-
+    minHeight: 104,
+    marginTop: 0,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
-
-    gap: 10,
-
-    marginBottom: 12,
+    gap: 9,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "#D5E3FF",
+    borderRadius: 18,
+    backgroundColor: "#EAF1FF",
   },
 
   backButton: {
-    width: 42,
-    height: 42,
-
+    width: 36,
+    height: 36,
     alignItems: "center",
     justifyContent: "center",
-
     borderWidth: 1,
-    borderColor:
-      UI.border,
-
-    borderRadius: 8,
-
-    backgroundColor:
-      UI.card,
-
-    ...systemShadow,
+    borderColor: "#D5E3FF",
+    borderRadius: 11,
+    backgroundColor: "#FFFFFF",
   },
+
+  headerIcon: { width: 46, height: 46, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#DDEAFF" },
 
   headerText: {
     flex: 1,
@@ -3127,9 +3308,8 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    color: UI.navy,
-
-    fontSize: 28,
+    color: "#132447",
+    fontSize: 24,
     fontWeight: "900",
 
     letterSpacing: -0.5,
@@ -3140,9 +3320,103 @@ const styles = StyleSheet.create({
 
     color: UI.muted,
 
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
   },
+
+  viewToggle: {
+    minHeight: 44,
+    marginBottom: 12,
+    padding: 3,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderColor: UI.border,
+    borderRadius: 10,
+    backgroundColor: UI.neutralSoft,
+  },
+  viewToggleButton: {
+    minHeight: 36,
+    minWidth: 88,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 7,
+  },
+  viewToggleButtonActive: {
+    backgroundColor: UI.blueDark,
+    ...systemShadow,
+  },
+  viewToggleText: { color: UI.muted, fontSize: 11, fontWeight: "800" },
+  viewToggleTextActive: { color: "#FFFFFF" },
+  resetButton: { minHeight: 36, marginLeft: "auto", paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+  resetText: { color: UI.blueDark, fontSize: 11, fontWeight: "800" },
+  calendarButton: { minHeight: 44, height: 44, borderRadius: 9 },
+  calendarText: { fontSize: 13 },
+  monthView: { gap: 10 },
+  monthPickerCard: {
+    minHeight: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 5,
+    borderWidth: 1,
+    borderColor: UI.border,
+    borderRadius: 9,
+    backgroundColor: UI.card,
+    ...systemShadow,
+  },
+  monthPickerCopy: { flex: 1, alignItems: "center" },
+  monthCalendarField: { paddingHorizontal: 2 },
+  monthHint: { marginTop: 2, color: UI.muted, fontSize: 11, lineHeight: 16 },
+  monthSearchBox: { minHeight: 44, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 9, borderWidth: 1, borderColor: UI.border, borderRadius: 9, backgroundColor: UI.card },
+  monthSearchInput: { flex: 1, minWidth: 0, paddingVertical: 9, color: UI.navy, fontSize: 12 },
+  monthPropertyFilters: { gap: 7, paddingVertical: 2 },
+  monthPropertyChip: { paddingHorizontal: 11, paddingVertical: 8, borderWidth: 1, borderColor: UI.border, borderRadius: 20, backgroundColor: UI.card },
+  monthPropertyChipActive: { borderColor: UI.blueDark, backgroundColor: UI.blueDark },
+  monthPropertyText: { color: UI.muted, fontSize: 10, fontWeight: "700" },
+  monthPropertyTextActive: { color: "#FFFFFF" },
+  monthTenantTabs: { gap: 8, paddingVertical: 3 },
+  monthTenantTab: {
+    width: 150,
+    minHeight: 58,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: UI.border,
+    borderRadius: 9,
+    backgroundColor: UI.card,
+  },
+  monthTenantTabActive: { borderColor: UI.blueDark, backgroundColor: UI.blueSoft },
+  monthTenantTabText: { color: UI.navy, fontSize: 12, fontWeight: "800" },
+  monthTenantTabTextActive: { color: UI.blueDark },
+  monthTenantMeta: { marginTop: 4, color: UI.muted, fontSize: 9, fontWeight: "600" },
+  monthTenantMetaActive: { color: UI.blueDark },
+  monthTenantCard: { overflow: "hidden", borderWidth: 1, borderColor: UI.border, borderRadius: 10, backgroundColor: UI.card },
+  monthTenantHeading: { minHeight: 66, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: UI.blueSoft, borderBottomWidth: 1, borderBottomColor: UI.border },
+  monthTenantAvatar: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 19, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: UI.border },
+  monthTenantAvatarText: { color: UI.blueDark, fontWeight: "900", fontSize: 14 },
+  monthTenantHeadingCopy: { flex: 1 },
+  monthTenantName: { color: UI.navy, fontSize: 14, fontWeight: "900" },
+  monthTenantUnit: { marginTop: 3, color: UI.muted, fontSize: 10 },
+  monthSummary: { paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", flexWrap: "wrap", gap: 14, borderBottomWidth: 1, borderBottomColor: UI.border, backgroundColor: "#F8FAFC" },
+  monthSummaryText: { color: UI.muted, fontSize: 10, fontWeight: "700" },
+  monthSummaryPresent: { color: UI.green, fontWeight: "900" },
+  monthSummaryAbsent: { color: UI.red, fontWeight: "900" },
+  monthSummaryPending: { color: UI.orange, fontWeight: "900" },
+  monthDayRow: { paddingHorizontal: 13, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: UI.border },
+  monthDayTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  monthDayDate: { color: UI.navy, fontSize: 12, fontWeight: "800" },
+  monthDayOpen: { color: UI.blueDark, fontSize: 10, fontWeight: "700" },
+  monthMealStatuses: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  monthMealStatus: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 7 },
+  monthMealPresent: { backgroundColor: UI.greenSoft },
+  monthMealAbsent: { backgroundColor: UI.redSoft },
+  monthMealPending: { backgroundColor: UI.neutralSoft },
+  monthMealStatusText: { fontSize: 9, fontWeight: "700" },
+  monthMealPresentText: { color: UI.green },
+  monthMealAbsentText: { color: UI.red },
+  monthMealPendingText: { color: UI.muted },
 
   /* ========================================================
      SECTION HEADING
@@ -3547,27 +3821,23 @@ const styles = StyleSheet.create({
   },
 
   summaryBlue: {
-    borderLeftWidth: 4,
-    borderLeftColor:
-      UI.blue,
+    borderColor: "#D5E3FF",
+    backgroundColor: "#DDEAFF",
   },
 
   summaryGreen: {
-    borderLeftWidth: 4,
-    borderLeftColor:
-      UI.green,
+    borderColor: "#CEEFDC",
+    backgroundColor: "#E8F9EE",
   },
 
   summaryRed: {
-    borderLeftWidth: 4,
-    borderLeftColor:
-      UI.red,
+    borderColor: "#FFDCE1",
+    backgroundColor: "#FFE8EC",
   },
 
   summaryOrange: {
-    borderLeftWidth: 4,
-    borderLeftColor:
-      "#DDA044",
+    borderColor: "#E4D9FF",
+    backgroundColor: "#F0E9FF",
   },
 
   summaryIcon: {
@@ -3810,7 +4080,7 @@ const styles = StyleSheet.create({
     borderColor:
       UI.border,
 
-    borderRadius: 8,
+    borderRadius: 15,
 
     backgroundColor:
       UI.card,

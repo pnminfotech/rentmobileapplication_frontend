@@ -147,10 +147,10 @@ export default function BedFormScreen() {
           </View>
 
           <Text style={styles.label}>Bed category</Text>
-          <TextInput value={bedCategory} onChangeText={setBedCategory} placeholder="Example: Standard" style={styles.input} />
+          <TextInput value={bedCategory} onChangeText={setBedCategory} placeholder="Standard" style={styles.input} />
 
           <Text style={styles.label}>Monthly price per bed</Text>
-          <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="Example: 5000" style={styles.input} />
+          <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="5000" style={styles.input} />
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
 

@@ -26,7 +26,8 @@ const RESIDENTIAL_DOCUMENTS = [
 ];
 const SHOP_DOCUMENTS = [
   ["selfAadhar", "Self Aadhaar Card", "Self Aadhaar Card"],
-  ["photo", "Tenant Photograph (Selfie)", "Tenant Photograph (Selfie)"],
+  ["photo", "Tenant Photograph (Selfie)", "Tenant Photo"],
+  ["panCard", "PAN Card", "PAN Card"],
 ];
 
 const INITIAL_FORM = {
@@ -37,7 +38,7 @@ const INITIAL_FORM = {
 };
 
 const RELATIONS = ["Father", "Mother", "Husband", "Sister", "Brother", "Self"];
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000/api";
+const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://rentmobile-api.pnminfotech.com/api";
 
 async function lookupIndianPincode(pincode) {
   const response = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
@@ -132,7 +133,7 @@ export default function TenantIntakeScreen() {
   const [saving, setSaving] = useState(false);
   const [invite, setInvite] = useState(null);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [documents, setDocuments] = useState({ selfAadhar: [], parentAadhar: [], photo: [] });
+  const [documents, setDocuments] = useState({ selfAadhar: [], parentAadhar: [], photo: [], panCard: [] });
   const [cropRequest, setCropRequest] = useState(null);
   const [error, setError] = useState("");
   const [complete, setComplete] = useState(false);
@@ -172,6 +173,9 @@ export default function TenantIntakeScreen() {
             familyMembers: prefill.familyMembers !== undefined && prefill.familyMembers !== null ? String(prefill.familyMembers) : current.familyMembers,
             shopName: prefill.shopName || current.shopName,
             shopBusiness: prefill.shopBusiness || current.shopBusiness,
+            depositAmount: prefill.depositAmount !== undefined && prefill.depositAmount !== null
+              ? String(prefill.depositAmount)
+              : current.depositAmount,
           }));
         }
       } catch (err) {
@@ -332,6 +336,7 @@ export default function TenantIntakeScreen() {
   const propertyType = propertyTypeFromTenant(prefill);
   const isResidentialRoom = propertyType === "room";
   const isShop = propertyType === "shop";
+  const isDepositLocked = Array.isArray(invite?.lockedFields) && invite.lockedFields.includes("depositAmount");
   const documentList = isShop ? SHOP_DOCUMENTS : isResidentialRoom ? RESIDENTIAL_DOCUMENTS : DOCUMENTS;
   return (
     <>
@@ -347,7 +352,7 @@ export default function TenantIntakeScreen() {
       </View>
 
       <Text style={styles.section}>Personal and address</Text>
-      <Field required label="Deposit amount" value={form.depositAmount} onChangeText={(v) => setValue("depositAmount", v.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" placeholder="Enter deposit amount" />
+      <Field required label={isDepositLocked ? "Deposit amount (set by admin)" : "Deposit amount"} value={form.depositAmount} editable={!isDepositLocked} onChangeText={(v) => setValue("depositAmount", v.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" placeholder="Enter deposit amount" />
       <FormDateField label={isShop ? "Date of birth" : "Date of birth *"} value={form.dob || toDateValue()} onChange={(v) => setValue("dob", v)} maximumDate={new Date()} />
       {isShop ? <Field label="Shop name" value={form.shopName} onChangeText={(v) => setValue("shopName", v)} /> : null}
       <Field required label="Pincode" value={form.pincode} onChangeText={(v) => setValue("pincode", v.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" />

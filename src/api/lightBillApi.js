@@ -29,3 +29,8 @@ export async function deleteLightBill(id, securityPin) {
   const { data } = await api.delete(`/light-bill/${id}`, { data: { securityPin } });
   return data;
 }
+
+export async function deleteLightBillPayment(id, index, securityPin) {
+  const { data } = await api.delete(`/light-bill/${id}/payments/${index}`, { data: { securityPin } });
+  return data;
+}

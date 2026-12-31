@@ -4,7 +4,7 @@ import { allowedUnitTypes } from "../utils/subscriptionAccess";
 
 const SystemAccessContext = createContext(null);
 
-export function SystemAccessProvider({ source, children }) {
+export function SystemAccessProvider({ source, refreshAccess, children }) {
   const value = useMemo(() => {
     const unitTypes = allowedUnitTypes(source);
     const allowedValues = new Set(unitTypes.map((item) => item.value));
@@ -13,8 +13,9 @@ export function SystemAccessProvider({ source, children }) {
       unitTypes,
       firstUnitType: unitTypes[0]?.value || "bed",
       isUnitTypeAllowed: (type) => allowedValues.has(type),
+      refreshAccess,
     };
-  }, [source]);
+  }, [source, refreshAccess]);
 
   return <SystemAccessContext.Provider value={value}>{children}</SystemAccessContext.Provider>;
 }

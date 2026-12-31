@@ -324,7 +324,7 @@ export default function UnitDetailsScreen() {
             <TextInput value={unitEdits.roomNo} onChangeText={(value) => setUnitEdit("roomNo", value)} style={styles.input} />
             {isBedUnit ? <>
               <Text style={styles.inputLabel}>Room category</Text>
-              <TextInput value={unitEdits.roomCategory} onChangeText={(value) => setUnitEdit("roomCategory", value)} placeholder="Example: Premium" style={styles.input} />
+              <TextInput value={unitEdits.roomCategory} onChangeText={(value) => setUnitEdit("roomCategory", value)} placeholder="Premium" style={styles.input} />
             </> : null}
             {!isBedUnit && !isShop ? (
               <>

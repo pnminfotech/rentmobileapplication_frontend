@@ -5,6 +5,16 @@ export async function getRooms() {
   return data;
 }
 
+export async function getPropertyLocations() {
+  const { data } = await api.get("/rooms/property-locations");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function savePropertyLocations(propertyLocations, floorRenames = []) {
+  const { data } = await api.put("/rooms/property-locations", { propertyLocations, floorRenames });
+  return Array.isArray(data?.propertyLocations) ? data.propertyLocations : propertyLocations;
+}
+
 export async function getBedCategories() {
   const { data } = await api.get("/rooms/bed-categories");
   return Array.isArray(data?.categories) ? data.categories : [];
@@ -55,6 +65,12 @@ export async function getUnitUsage() {
 
 export async function getUnit(roomId) {
   const { data } = await api.get(`/rooms/${roomId}`);
+  return data;
+}
+
+export async function getUnitHistory(roomId, bedNo = "") {
+  const params = bedNo ? { bedNo } : undefined;
+  const { data } = await api.get(`/rooms/${roomId}/history`, { params });
   return data;
 }
 

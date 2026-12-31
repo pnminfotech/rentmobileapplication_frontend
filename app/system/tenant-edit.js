@@ -4,7 +4,8 @@ import { Image } from "expo-image";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
-import { ArrowLeft, Camera, Check, ChevronDown, Eye, MoveRight, X } from "lucide-react-native";
+import { ArrowLeft, Camera, Check, ChevronDown, Eye, MoveRight, Utensils, X } from "lucide-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FormDateField, { toDateValue } from "../../src/components/FormDateField";
 import WebImageCropper from "../../src/components/WebImageCropper";
@@ -14,6 +15,8 @@ import { getTenant, updateTenantDocuments, updateTenantProfile } from "../../src
 import { formatTenantUnit, propertyTypeFromTenant } from "../../src/utils/unitLabels";
 import { hasCanteenFeature } from "../../src/utils/featureAccess";
 import { systemColors as colors } from "../../src/theme/systemTheme";
+
+const RENT_ACCENT = "#536DFE";
 
 function Field({ label, multiline, ...props }) {
   return <><Text style={styles.label}>{label}</Text><TextInput {...props} multiline={multiline} style={[styles.input, multiline && styles.multiline]} /></>;
@@ -32,7 +35,8 @@ const RESIDENTIAL_DOCUMENTS = [
 ];
 const SHOP_DOCUMENTS = [
   { key: "selfAadhar", relation: "Self Aadhaar Card", label: "Self Aadhaar Card" },
-  { key: "photo", relation: "Tenant Photograph (Selfie)", label: "Tenant Photograph (Selfie)" },
+  { key: "photo", relation: "Tenant Photo", label: "Tenant Photograph (Selfie)" },
+  { key: "panCard", relation: "PAN Card", label: "PAN Card" },
 ];
 const CANTEEN_MODE_LABELS = {
   per_meal: "Per meal pricing",
@@ -44,13 +48,15 @@ function documentKeyForRelation(relation = "") {
   if (value.includes("self") && value.includes("aadhaar")) return "selfAadhar";
   if ((value.includes("parent") || value.includes("partner") || value.includes("relative")) && value.includes("aadhaar")) return "parentAadhar";
   if (value.includes("photo") || value.includes("photograph") || value.includes("selfie")) return "photo";
+  if (value.includes("pan")) return "panCard";
   return null;
 }
 
 function documentRelationForKey(key, type) {
   if (key === "selfAadhar") return "Self Aadhaar Card";
   if (key === "parentAadhar") return type === "room" ? "Partner Aadhaar Card" : "Parent Aadhaar Card";
-  return type === "bed" ? "Tenant Photo" : "Tenant Photograph (Selfie)";
+  if (key === "panCard") return "PAN Card";
+  return type === "room" ? "Tenant Photograph (Selfie)" : "Tenant Photo";
 }
 
 function RelationPicker({ label, value, onChange }) {
@@ -64,12 +70,13 @@ function Toggle({ value, onChange }) {
 
 export default function TenantEditScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id, returnTo = "/system/tenants" } = useLocalSearchParams();
   const [tenant, setTenant] = useState(null);
   const [form, setForm] = useState(null);
   const [canteenEnabled, setCanteenEnabled] = useState(false);
   const [canteenSettings, setCanteenSettings] = useState(null);
-  const [documentUpdates, setDocumentUpdates] = useState({ selfAadhar: [], parentAadhar: [], photo: [] });
+  const [documentUpdates, setDocumentUpdates] = useState({ selfAadhar: [], parentAadhar: [], photo: [], panCard: [] });
   const [removedDocumentIds, setRemovedDocumentIds] = useState([]);
   const [previewDocument, setPreviewDocument] = useState(null);
   const [previewError, setPreviewError] = useState(false);
@@ -179,6 +186,14 @@ export default function TenantEditScreen() {
     setPreviewDocument(document);
   }
 
+  function openCanteenSettings() {
+    const editRoute = `/system/tenant-edit?id=${encodeURIComponent(String(id || ""))}&returnTo=${encodeURIComponent(String(returnTo || "/system/tenants"))}`;
+    router.push({
+      pathname: "/system/canteen-settings",
+      params: { returnTo: editRoute, attendanceReturnTo: editRoute },
+    });
+  }
+
   async function save(confirmedDateChange = false) {
     const deposit = Number(form.depositAmount);
     if (!form.name.trim() || !/^\d{10}$/.test(form.phoneNo)) return setError("Enter a name and valid 10-digit phone number.");
@@ -210,7 +225,7 @@ export default function TenantEditScreen() {
     }
     try {
       setSaving(true); setError("");
-      await updateTenantProfile(id, {
+      const savedTenant = await updateTenantProfile(String(id), {
         ...form,
         propertyType: type,
         name: form.name.trim(),
@@ -229,14 +244,29 @@ export default function TenantEditScreen() {
         } : { breakfast: 0, lunch: 0, dinner: 0 },
         canteenIncludedMeals: type === "bed" && canteenEnabled && form.hasCanteen ? selectedCanteenMeta.meals : [],
       });
+      if (
+        savedTenant?.name != null && String(savedTenant.name).trim() !== form.name.trim()
+      ) {
+        throw new Error("The server did not confirm the updated tenant name. Please try saving again.");
+      }
+      if (
+        savedTenant?.phoneNo != null && String(savedTenant.phoneNo) !== String(Number(form.phoneNo))
+      ) {
+        throw new Error("The server did not confirm the updated phone number. Please try saving again.");
+      }
       const pendingDocuments = Object.entries(documentUpdates).flatMap(([key, items]) =>
         items.map((document) => ({ ...document, relation: documentRelationForKey(key, type) }))
       );
       if (pendingDocuments.length || removedDocumentIds.length) {
         await updateTenantDocuments(id, pendingDocuments, removedDocumentIds);
       }
-      router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } });
-    } catch (err) { setError(err.response?.data?.message || "Unable to update tenant."); }
+      router.replace(String(returnTo || "/system/tenants"));
+    } catch (err) {
+      const serverMessage = err.response?.data?.error
+        ? `${err.response?.data?.message || "Unable to update tenant."}: ${err.response.data.error}`
+        : err.response?.data?.message;
+      setError(serverMessage || err.message || "Unable to update tenant.");
+    }
     finally { setSaving(false); }
   }
 
@@ -255,8 +285,9 @@ export default function TenantEditScreen() {
 
   return (
     <>
-      <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}><Pressable onPress={() => router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } })} style={styles.iconButton}><ArrowLeft size={22} color={colors.text} /></Pressable><View style={styles.headerText}><Text style={styles.title}>Edit tenant</Text><Text style={styles.subtitle}>Update admission and profile details</Text></View></View>
+      <ScrollView style={styles.screen} contentContainerStyle={styles.pageScrollContent} keyboardShouldPersistTaps="handled">
+        <View style={[styles.header, { paddingTop: 10 + insets.top }]}><Pressable onPress={() => router.replace(String(returnTo || "/system/tenants"))} style={styles.iconButton}><ArrowLeft size={22} color="#FFF" /></Pressable><View style={styles.headerText}><Text style={styles.title}>Edit tenant</Text><Text style={styles.subtitle}>Update admission and profile details</Text></View></View>
+        <View style={styles.content}>
         <Text style={styles.sectionTitle}>Room Details</Text>
         <View style={styles.assignment}><View style={styles.assignmentText}><Text style={styles.assignmentTitle}>
           {tenant.category || "Property"} | Floor {tenant.floorNo || "-"} | {formatTenantUnit(tenant)}</Text>
@@ -289,7 +320,16 @@ export default function TenantEditScreen() {
           <FormDateField label="Canteen status effective from" value={form.canteenStatusEffectiveFrom} onChange={(value) => setValue("canteenStatusEffectiveFrom", value)} />
           {form.hasCanteen ? (
             <>
-              {!canteenSettings?.isConfigured ? <Text style={styles.error}>Canteen settings are not configured yet. Open More {">"} Canteen settings first.</Text> : null}
+              {!canteenSettings?.isConfigured ? <View style={styles.canteenSetupCard}>
+                <View style={styles.canteenSetupCopy}>
+                  <Text style={styles.canteenSetupTitle}>Canteen settings needed</Text>
+                  <Text style={styles.canteenSetupHint}>Set meal prices and billing options to enable this tenant’s canteen plan.</Text>
+                </View>
+                <Pressable onPress={openCanteenSettings} style={styles.canteenSetupButton}>
+                  <Utensils size={17} color="#FFF" />
+                  <Text style={styles.canteenSetupButtonText}>Set up</Text>
+                </Pressable>
+              </View> : null}
               <Text style={styles.label}>Canteen billing plan</Text>
               <View style={styles.toggle}>
                 {canteenPlans.map((plan) => (
@@ -315,7 +355,7 @@ export default function TenantEditScreen() {
         <Text style={styles.label}>Payment cycle</Text>
         <Toggle value={form.firstRentStatus} onChange={(value) => setValue("firstRentStatus", value)} />
         <View style={styles.cycleHelp}><Text style={styles.cycleHelpText}>• Normal cycle: rent becomes payable after the month completes.</Text><Text style={styles.cycleHelpText}>• Advance cycle: the joining month rent is paid at joining.</Text></View>
-        <Field label="First rent month" value={form.firstRentMonth} onChangeText={(value) => setValue("firstRentMonth", value)} placeholder="Example: Jun-26" autoCapitalize="words" />
+        <Field label="First rent month" value={form.firstRentMonth} onChangeText={(value) => setValue("firstRentMonth", value)} placeholder="Jun-26" autoCapitalize="words" />
 
         <Text style={styles.sectionTitle}>Address</Text>
         <Field label="Pincode" value={form.pincode} onChangeText={(value) => setValue("pincode", value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" />
@@ -372,6 +412,7 @@ export default function TenantEditScreen() {
         })}
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <Pressable onPress={save} disabled={saving} style={[styles.saveButton, saving && styles.disabled]}>{saving ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.saveText}>Save all changes</Text>}</Pressable>
+        </View>
       </ScrollView>
       {cropRequest ? (
         <WebImageCropper
@@ -414,21 +455,22 @@ export default function TenantEditScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" }, header: { minHeight: 58, flexDirection: "row", alignItems: "center", marginBottom: 8, backgroundColor: colors.background },
-  iconButton: { width: 44, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" }, headerText: { flex: 1, minWidth: 0 }, title: { color: colors.text, fontSize: 24, fontWeight: "700" }, subtitle: { marginTop: 3, color: colors.muted, fontSize: 12 },
-  sectionTitle: { marginTop: 20, color: colors.text, fontSize: 17, fontWeight: "700" }, label: { marginTop: 14, marginBottom: 7, color: colors.muted, fontSize: 14, fontWeight: "600" },
-  input: { height: 50, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface, fontSize: 16 }, multiline: { height: 78, paddingTop: 13, textAlignVertical: "top" },
-  select: { height: 50, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, selectValue: { flex: 1, color: colors.text, fontSize: 16 },
-  options: { marginTop: 5, overflow: "hidden", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, option: { height: 46, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft }, optionSelected: { backgroundColor: colors.primarySoft }, optionText: { flex: 1, color: colors.muted, fontWeight: "600" },
-  assignment: { minHeight: 70, marginTop: 10, padding: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, assignmentText: { flex: 1, paddingRight: 8 }, assignmentTitle: { color: colors.text, fontWeight: "700" }, assignmentMeta: { marginTop: 5, color: colors.muted, fontSize: 13 }, shiftButton: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primarySoft },
-  toggle: { height: 48, padding: 3, flexDirection: "row", borderRadius: 7, backgroundColor: colors.border }, toggleOption: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 5 }, toggleSelected: { backgroundColor: colors.surface }, toggleText: { color: colors.muted, fontWeight: "600" }, toggleTextSelected: { color: colors.primary },
-  documentGroup: { marginTop: 12, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 8, backgroundColor: colors.surfaceSoft }, documentGroupTitle: { color: colors.text, fontWeight: "700" },
-  documentRow: { minHeight: 62, marginTop: 9, padding: 10, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, documentText: { flex: 1, minWidth: 0, paddingRight: 8 }, documentTitle: { color: colors.text, fontWeight: "700" }, documentMeta: { marginTop: 4, color: colors.muted, fontSize: 12 }, previewDocumentButton: { width: 36, height: 36, marginRight: 8, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: colors.primarySoft }, removeDocumentButton: { minHeight: 36, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: colors.dangerSoft }, removeDocumentText: { color: colors.danger, fontSize: 12, fontWeight: "700" }, addDocumentButton: { minHeight: 42, marginTop: 9, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderStyle: "dashed", borderColor: colors.primary, borderRadius: 7, backgroundColor: colors.primarySoft }, addDocumentText: { color: colors.primary, fontWeight: "700" },
+  screen: { flex: 1, backgroundColor: "#F3F6FF" }, pageScrollContent: { flexGrow: 1, paddingBottom: 12 }, content: { width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 },
+  loading: { flex: 1, alignItems: "center", justifyContent: "center" }, header: { minHeight: 78, paddingHorizontal: 15, paddingBottom: 10, flexDirection: "row", alignItems: "center", backgroundColor: RENT_ACCENT },
+  iconButton: { width: 42, height: 42, marginRight: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,.45)", borderRadius: 12, backgroundColor: "rgba(255,255,255,.12)" }, headerText: { flex: 1, minWidth: 0 }, title: { color: "#FFF", fontSize: 21, fontWeight: "900" }, subtitle: { marginTop: 3, color: "#EAF0FF", fontSize: 11, fontWeight: "600" },
+  sectionTitle: { marginTop: 17, marginBottom: 2, paddingBottom: 8, color: RENT_ACCENT, fontSize: 16, fontWeight: "900", borderBottomWidth: 1, borderBottomColor: "#DCE5FF" }, label: { marginTop: 14, marginBottom: 7, color: colors.text, fontSize: 13, fontWeight: "800" },
+  input: { minHeight: 48, paddingHorizontal: 13, borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 11, backgroundColor: "#FFF", color: colors.text, fontSize: 15 }, multiline: { minHeight: 78, paddingTop: 13, textAlignVertical: "top" },
+  select: { minHeight: 48, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 11, backgroundColor: "#FFF" }, selectValue: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "600" },
+  options: { marginTop: 5, overflow: "hidden", borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 11, backgroundColor: "#FFF" }, option: { minHeight: 46, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: "#E8ECF6" }, optionSelected: { backgroundColor: "#EEF1FF" }, optionText: { flex: 1, color: colors.text, fontWeight: "600" },
+  assignment: { minHeight: 74, marginTop: 10, padding: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#CFDAFF", borderRadius: 13, backgroundColor: "#E9EEFF" }, assignmentText: { flex: 1, paddingRight: 8 }, assignmentTitle: { color: colors.text, fontWeight: "800" }, assignmentMeta: { marginTop: 5, color: colors.muted, fontSize: 13 }, shiftButton: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: "#DCE5FF" },
+  canteenSetupCard: { marginTop: 10, padding: 12, flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: "#CFDAFF", borderRadius: 12, backgroundColor: "#F3F5FF" }, canteenSetupCopy: { flex: 1 }, canteenSetupTitle: { color: colors.text, fontSize: 13, fontWeight: "900" }, canteenSetupHint: { marginTop: 4, color: colors.muted, fontSize: 11, lineHeight: 16 }, canteenSetupButton: { minHeight: 42, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 10, backgroundColor: RENT_ACCENT }, canteenSetupButtonText: { color: "#FFF", fontSize: 12, fontWeight: "900" },
+  toggle: { minHeight: 48, padding: 3, flexDirection: "row", borderRadius: 11, backgroundColor: "#E6EAFE" }, toggleOption: { flex: 1, paddingHorizontal: 5, alignItems: "center", justifyContent: "center", borderRadius: 9 }, toggleSelected: { backgroundColor: "#FFF", elevation: 2 }, toggleText: { color: colors.muted, textAlign: "center", fontSize: 12, fontWeight: "700" }, toggleTextSelected: { color: RENT_ACCENT, fontWeight: "900" },
+  documentGroup: { marginTop: 12, padding: 13, borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 13, backgroundColor: "#FFF" }, documentGroupTitle: { color: colors.text, fontWeight: "800" },
+  documentRow: { minHeight: 62, marginTop: 9, padding: 10, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#E1E7F4", borderRadius: 10, backgroundColor: "#FAFBFF" }, documentText: { flex: 1, minWidth: 0, paddingRight: 8 }, documentTitle: { color: colors.text, fontWeight: "700" }, documentMeta: { marginTop: 4, color: colors.muted, fontSize: 12 }, previewDocumentButton: { width: 36, height: 36, marginRight: 8, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: "#EEF1FF" }, removeDocumentButton: { minHeight: 36, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: colors.dangerSoft }, removeDocumentText: { color: colors.danger, fontSize: 12, fontWeight: "800" }, addDocumentButton: { minHeight: 44, marginTop: 9, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderStyle: "dashed", borderColor: RENT_ACCENT, borderRadius: 10, backgroundColor: "#F3F5FF" }, addDocumentText: { color: RENT_ACCENT, fontWeight: "800" },
   previewOverlay: { flex: 1, padding: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(15, 23, 42, 0.72)" }, previewCard: { width: "100%", maxWidth: 640, height: "82%", overflow: "hidden", borderRadius: 12, backgroundColor: colors.surface }, previewHeader: { minHeight: 54, paddingLeft: 15, paddingRight: 8, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.border }, previewTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "700" }, previewClose: { width: 40, height: 40, alignItems: "center", justifyContent: "center" }, previewImage: { flex: 1, width: "100%", backgroundColor: colors.screen }, previewUnavailable: { flex: 1, padding: 24, alignItems: "center", justifyContent: "center" }, previewUnavailableText: { color: colors.muted, textAlign: "center", lineHeight: 21 },
-  dateChangeHint: { marginTop: 6, color: colors.muted, fontSize: 12, lineHeight: 17 }, error: { marginTop: 14, color: colors.danger }, saveButton: { height: 50, marginTop: 24, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primary }, saveText: { color: colors.surface, fontWeight: "700" }, disabled: { opacity: 0.5 },
+  dateChangeHint: { marginTop: 6, color: colors.muted, fontSize: 12, lineHeight: 17 }, error: { marginTop: 14, color: colors.danger, fontWeight: "700" }, saveButton: { height: 52, marginTop: 24, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: RENT_ACCENT, elevation: 3 }, saveText: { color: "#FFF", fontWeight: "900" }, disabled: { opacity: 0.5 },
   documentHint: { marginTop: -2, marginBottom: 8, color: colors.muted, fontSize: 12, lineHeight: 17 },
   helperText: { marginTop: -4, marginBottom: 8, color: colors.muted, fontSize: 11 },
-  cycleHelp: { marginTop: 8, padding: 10, borderRadius: 7, backgroundColor: colors.primarySoft },
+  cycleHelp: { marginTop: 8, padding: 11, borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 11, backgroundColor: "#F5F7FF" },
   cycleHelpText: { color: colors.muted, fontSize: 11, lineHeight: 17 },
 });

@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   BedDouble,
   Building2,
+  Check,
   ChevronRight,
   CirclePlus,
   Coins,
@@ -39,10 +40,12 @@ import {
   getSaasPaymentStatus,
   getWalletSummary,
   requestPasswordReset,
+  savePropertyTypes,
   requestSubscriptionUpgrade,
 } from "../../src/api/saasApi";
 import { clearAuthSession } from "../../src/storage/authStorage";
 import { UNIT_TYPES, allowedUnitTypes } from "../../src/utils/subscriptionAccess";
+import { useSystemAccess } from "../../src/context/SystemAccessContext";
 import { systemColors as S } from "../../src/theme/systemTheme";
 
 const PROFILE_BLUE = "#4F7FA6";
@@ -111,6 +114,7 @@ function UnitBox({ Icon, value, label }) {
 
 export default function SystemProfileScreen() {
   const router = useRouter();
+  const { refreshAccess } = useSystemAccess();
   const [bootstrap, setBootstrap] = useState(null);
   const [loading, setLoading] = useState(true);
   const [action, setAction] = useState("");
@@ -119,6 +123,8 @@ export default function SystemProfileScreen() {
   const [upgradeUnits, setUpgradeUnits] = useState({ beds: "", rooms: "", shops: "" });
   const [wallet, setWallet] = useState(null);
   const [useWalletForUpgrade, setUseWalletForUpgrade] = useState(true);
+  const [selectedPropertyTypes, setSelectedPropertyTypes] = useState([]);
+  const [savingPropertyTypes, setSavingPropertyTypes] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -129,6 +135,7 @@ export default function SystemProfileScreen() {
       ]);
       setBootstrap(data);
       setWallet(walletData);
+      setSelectedPropertyTypes(allowedUnitTypes(data).map((type) => type.value));
     } catch (err) {
       setError(err.response?.data?.message || "Unable to load profile.");
     } finally {
@@ -159,6 +166,32 @@ export default function SystemProfileScreen() {
       ...current,
       [key]: String(value || "").replace(/[^0-9]/g, ""),
     }));
+  }
+
+  function togglePropertyType(value) {
+    setSelectedPropertyTypes((current) => current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value]);
+  }
+
+  async function saveSelectedPropertyTypes() {
+    if (!selectedPropertyTypes.length) {
+      Alert.alert("Select a property type", "Choose at least one property type to manage.");
+      return;
+    }
+    try {
+      setSavingPropertyTypes(true);
+      await savePropertyTypes(selectedPropertyTypes, selectedPropertyTypes.includes("bed"));
+      const latest = await getAppBootstrap();
+      setBootstrap(latest);
+      setSelectedPropertyTypes(allowedUnitTypes(latest).map((type) => type.value));
+      await refreshAccess?.(latest);
+      Alert.alert("Property types updated", "Your selected property types are now available in the mobile app.");
+    } catch (err) {
+      Alert.alert("Unable to update property types", err.response?.data?.message || err.message || "Please try again.");
+    } finally {
+      setSavingPropertyTypes(false);
+    }
   }
 
   async function verifyUpgradePayment(transactionId) {
@@ -262,7 +295,7 @@ export default function SystemProfileScreen() {
   const subscription = bootstrap?.subscription || {};
   const units = subscription?.units || organization?.unitAllocation || {};
   const isTrial = Number(subscription?.amount || 0) === 0 && !subscription?.planId && String(subscription?.status || "").toLowerCase() === "active";
-  const purchasedUnitTypes = allowedUnitTypes(subscription);
+  const purchasedUnitTypes = allowedUnitTypes(bootstrap);
   const initials = String(user.name || user.email || "AD").trim().slice(0, 2).toUpperCase();
   const walletBalance = Number(wallet?.balance || 0);
   return (
@@ -333,17 +366,37 @@ export default function SystemProfileScreen() {
       </View>
 
       <View style={styles.card}>
+        <View style={styles.sectionHeading}><Layers3 size={18} color={S.muted} /><Text style={styles.sectionTitle}>Property Types</Text></View>
+        <Text style={styles.propertyTypesHint}>Choose the property types you manage. These choices control the unit sections available in the mobile app.</Text>
+        <View style={styles.propertyTypeList}>
+          {UNIT_TYPES.map((type) => {
+            const selected = selectedPropertyTypes.includes(type.value);
+            const Icon = type.value === "bed" ? BedDouble : type.value === "room" ? DoorOpen : Store;
+            const label = type.value === "bed" ? "Hostel" : type.value === "room" ? "Residential Room" : "Commercial Shop";
+            return <Pressable key={type.value} onPress={() => togglePropertyType(type.value)} style={[styles.propertyTypeOption, selected && styles.propertyTypeOptionSelected]}>
+              <View style={[styles.propertyTypeIcon, selected && styles.propertyTypeIconSelected]}><Icon size={18} color={selected ? "#3977EF" : S.muted} /></View>
+              <View style={styles.propertyTypeCopy}><Text style={styles.propertyTypeName}>{label}</Text><Text style={styles.propertyTypeDescription}>{type.value === "bed" ? "Manage hostel rooms and beds" : type.value === "room" ? "Manage residential rooms and flats" : "Manage commercial shops"}</Text></View>
+              <View style={[styles.propertyTypeCheck, selected && styles.propertyTypeCheckSelected]}>{selected ? <Check size={13} color="#FFF" /> : null}</View>
+            </Pressable>;
+          })}
+        </View>
+        <Pressable onPress={saveSelectedPropertyTypes} disabled={savingPropertyTypes} style={[styles.savePropertyTypesButton, savingPropertyTypes && styles.disabled]}>
+          {savingPropertyTypes ? <ActivityIndicator color="#FFF" /> : <Text style={styles.savePropertyTypesText}>Save Property Types</Text>}
+        </Pressable>
+      </View>
+
+      <View style={styles.card}>
         <View style={styles.cardHeaderRow}>
           <View style={styles.upgradeHeading}>
             <Layers3 size={19} color={S.muted} />
             <View>
               <Text style={styles.sectionTitle}>{isTrial ? "Trial units" : "Upgrade package"}</Text>
-              <Text style={styles.helperText}>{isTrial ? "Add units freely during your trial. Before subscribing, you can decide which units you want to keep." : "Buy extra beds, rooms, or shops for this account"}</Text>
+              {/* <Text style={styles.helperText}>{isTrial ? "Add units freely during your trial. Before subscribing, you can decide which units you want to keep." : "Buy extra beds, rooms, or shops for this account"}</Text> */}
             </View>
           </View>
           <Pressable onPress={() => setShowUpgrade((value) => !value)} style={styles.smallAction}>
             <CirclePlus size={17} color={PROFILE_BLUE_DARK} />
-            <Text style={styles.smallActionText}>{showUpgrade ? "Close" : "Add units"}</Text>
+            <Text style={styles.smallActioSnText}>{showUpgrade ? "Close" : "Add units"}</Text>
           </Pressable>
         </View>
         <Pressable onPress={() => router.push("/system/wallet")} style={styles.walletSummary}>
@@ -479,6 +532,20 @@ const styles = StyleSheet.create({
   unitBox: { flex: 1, minHeight: 46, paddingHorizontal: 7, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: 7, backgroundColor: PROFILE_BLUE_SOFT },
   unitValue: { color: PROFILE_BLUE_DARK, fontSize: 15, fontWeight: "900" },
   unitLabel: { marginTop: 0, color: S.muted, fontSize: 10, fontWeight: "600" },
+  propertyTypesHint: { marginTop: 6, marginBottom: 9, color: S.muted, fontSize: 11, lineHeight: 16 },
+  propertyTypeList: { gap: 7 },
+  propertyTypeOption: { minHeight: 57, padding: 8, flexDirection: "row", alignItems: "center", gap: 9, borderWidth: 1, borderColor: S.border, borderRadius: 9, backgroundColor: "#FFF" },
+  propertyTypeOptionSelected: { borderColor: "#3977EF", backgroundColor: "#F3F7FF" },
+  propertyTypeIcon: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: "#F0F2F6" },
+  propertyTypeIconSelected: { backgroundColor: "#E3EEFF" },
+  propertyTypeCopy: { flex: 1, minWidth: 0 },
+  propertyTypeName: { color: S.text, fontSize: 12, fontWeight: "900" },
+  propertyTypeDescription: { marginTop: 2, color: S.muted, fontSize: 10 },
+  propertyTypeCheck: { width: 21, height: 21, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: S.border, borderRadius: 11, backgroundColor: "#FFF" },
+  propertyTypeCheckSelected: { borderColor: "#3977EF", backgroundColor: "#3977EF" },
+  propertyTypeCheckText: { color: "#FFF", fontSize: 13, fontWeight: "900" },
+  savePropertyTypesButton: { minHeight: 43, marginTop: 11, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: "#3977EF" },
+  savePropertyTypesText: { color: "#FFF", fontSize: 12, fontWeight: "900" },
   upgradeHeading: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: 11 },
   walletSummary: { minHeight: 46, marginTop: 8, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 7, backgroundColor: "#FFF4DE" },
   walletSummaryCopy: { flex: 1, minWidth: 0 },

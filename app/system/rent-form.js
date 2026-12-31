@@ -3,11 +3,14 @@ import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowLeft, ChevronLeft, ChevronRight, FileText, Plus } from "lucide-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FormDateField, { toDateValue } from "../../src/components/FormDateField";
 import { addTenantRent, getTenant, getTenantRentDue, getTenantRentQuote } from "../../src/api/tenantApi";
 import { formatTenantUnit } from "../../src/utils/unitLabels";
 import { systemColors as colors } from "../../src/theme/systemTheme";
+
+const RENT_ACCENT = "#536DFE";
 
 function localDateValue(date = new Date()) {
   return toDateValue(date);
@@ -49,6 +52,7 @@ function isLightBillIncluded(quote) {
 
 export default function RentFormScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id, returnTo = "/system/tenants", month: requestedMonthParam } = useLocalSearchParams();
   const requestedMonth = Array.isArray(requestedMonthParam) ? requestedMonthParam[0] : requestedMonthParam;
   const [tenant, setTenant] = useState(null);
@@ -57,6 +61,7 @@ export default function RentFormScreen() {
   const [amount, setAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(localDateValue());
   const [paymentMode, setPaymentMode] = useState("Cash");
+  const [rentUpdateMode, setRentUpdateMode] = useState("add");
   const [utr, setUtr] = useState("");
   const [note, setNote] = useState("");
   const [receiptUrl, setReceiptUrl] = useState("");
@@ -68,6 +73,7 @@ export default function RentFormScreen() {
 
   const loadTenant = useCallback(async () => {
     try {
+      setRentUpdateMode("add");
       const [data, dueData] = await Promise.all([getTenant(id), getTenantRentDue(id)]);
       setTenant(data);
       setDue(dueData);
@@ -79,6 +85,7 @@ export default function RentFormScreen() {
         const expectedAmount = Number(requestedDue?.expected ?? data.baseRent ?? 0);
         const outstanding = requestedDue?.outstanding ?? Math.max(expectedAmount - paid, 0);
         setSelectedMonth(requestedDate);
+        setRentUpdateMode("add");
         setAmount(String(outstanding || ""));
         return;
       }
@@ -86,6 +93,7 @@ export default function RentFormScreen() {
       const dueDate = dateFromMonthKey(firstDue?.month);
       if (firstDue && dueDate) {
         setSelectedMonth(dueDate);
+        setRentUpdateMode("add");
         setAmount(String(firstDue.outstanding || ""));
       } else {
         const currentKey = monthKey(new Date());
@@ -175,12 +183,12 @@ export default function RentFormScreen() {
       return;
     }
     router.push({
-      pathname: "/system/light-bill-form",
+      pathname: "/tenant-profile-light-bill",
       params: {
         billingMonth: key,
         unitId: String(tenant.roomId),
         propertyType: tenant.propertyType || "bed",
-        returnTo: "/system/rent-form",
+        returnTo: "/tenant-profile-payment",
         tenantId: String(id),
         rentReturnTo: String(returnTo),
       },
@@ -217,30 +225,33 @@ export default function RentFormScreen() {
         rentAmount: value,
         month: key,
         date: paymentDate,
+        paymentDate,
         paymentMode,
-        rentUpdateMode: "add",
+        rentUpdateMode,
         discountAmount: appliedDiscount,
+        expectedRent: expected + (rentUpdateMode === "add" ? existingPaid : 0),
         utr: paymentMode === "Online" ? utr.trim() : "",
         note: note.trim(),
         receiptUrl: safeReceiptUrl,
       });
       const rent = (updatedTenant.rents || []).find((entry) => entry.month === key);
       const index = Math.max((rent?.payments || []).length - 1, 0);
-      router.replace({ pathname: "/system/payment-receipt", params: { id, rentId: rent?._id, paymentIndex: index, returnTo } });
+      router.replace({ pathname: "/tenant-profile-receipt", params: { id, rentId: rent?._id, paymentIndex: index, returnTo } });
     } catch (err) { setError(err.response?.data?.message || "Unable to record rent payment."); }
     finally { setSaving(false); }
   }
 
-  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={RENT_ACCENT} /></View>;
 
   return (
     <View style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable onPress={goBack} style={styles.iconButton}><ArrowLeft size={22} color={colors.text} /></Pressable>
-        <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>Add rent</Text>
+      <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageScrollContent} keyboardShouldPersistTaps="handled">
+      <View style={[styles.header, { paddingTop: 10 + insets.top }]}>
+        <Pressable onPress={goBack} style={styles.iconButton}><ArrowLeft size={22} color="#FFF" /></Pressable>
+        <View style={styles.headerCopy}><Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>Add rent</Text><Text style={styles.headerHint}>Record a payment for this tenant</Text></View>
       </View>
       <Text style={styles.subtitle} numberOfLines={1}>{tenant?.name} | {formatTenantUnit(tenant || {})}</Text>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.content}>
 
       <View style={[styles.duePanel, !due.totalDue && styles.duePanelClear]}>
         <View style={styles.dueHeader}>
@@ -265,9 +276,9 @@ export default function RentFormScreen() {
 
       <Text style={styles.label}>Rent month</Text>
       <View style={styles.monthPicker}>
-        <Pressable onPress={() => changeMonth(-1)} style={styles.monthButton}><ChevronLeft size={21} color={colors.primary} /></Pressable>
+        <Pressable onPress={() => changeMonth(-1)} style={styles.monthButton}><ChevronLeft size={21} color={RENT_ACCENT} /></Pressable>
         <View style={styles.monthCenter}><Text style={styles.monthText}>{selectedMonth.toLocaleString("en-IN", { month: "long", year: "numeric" })}</Text></View>
-        <Pressable onPress={() => changeMonth(1)} style={styles.monthButton}><ChevronRight size={21} color={colors.primary} /></Pressable>
+        <Pressable onPress={() => changeMonth(1)} style={styles.monthButton}><ChevronRight size={21} color={RENT_ACCENT} /></Pressable>
       </View>
 
       <View style={styles.summaryCard}>
@@ -311,7 +322,7 @@ export default function RentFormScreen() {
         ) : null}
         {!quote?.lightBill?.applicable && !isLightBillIncluded(quote) ? (
           <Pressable onPress={addLightBillForTenant} style={styles.addLightBillButton}>
-            <Plus size={17} color={colors.primary} />
+            <Plus size={17} color={RENT_ACCENT} />
             <Text style={styles.addLightBillText}>Add light bill for this tenant</Text>
           </Pressable>
         ) : null}
@@ -334,6 +345,12 @@ export default function RentFormScreen() {
       <Text style={styles.label}>Monthly discount (optional)</Text>
       <TextInput value={monthlyDiscount} onChangeText={updateMonthlyDiscount} keyboardType="numeric" placeholder="Enter discount amount" style={styles.input} />
 
+      <Text style={styles.label}>Update type</Text>
+      <View style={styles.updateTypeCard}>
+        <View style={styles.updateTypeOptions}>{[["add", "Add to existing"], ["replace", "Edit rent payment"]].map(([mode, label]) => <Pressable key={mode} onPress={() => setRentUpdateMode(mode)} style={[styles.updateTypeOption, rentUpdateMode === mode && styles.updateTypeOptionActive]}><Text style={[styles.updateTypeText, rentUpdateMode === mode && styles.updateTypeTextActive]}>{label}</Text></Pressable>)}</View>
+        <Text style={styles.updateTypeHint}>{rentUpdateMode === "add" ? "This amount will be added to payments already recorded for this month." : "This amount will replace the rent payment total already recorded for this month."}</Text>
+      </View>
+
       <Text style={styles.label}>Payment amount</Text>
       <TextInput value={amount} onChangeText={setAmount} keyboardType="numeric" placeholder={totalBalance ? String(totalBalance) : "Enter amount"} style={styles.input} />
 
@@ -348,70 +365,82 @@ export default function RentFormScreen() {
       <Text style={styles.label}>Receipt URL (optional)</Text>
       <TextInput value={receiptUrl} onChangeText={setReceiptUrl} autoCapitalize="none" keyboardType="url" placeholder="https://..." style={styles.input} />
 
-      {previousPayments.length ? <View style={styles.previousReceipts}><Text style={styles.previousReceiptsTitle}>Previous receipts for {key}</Text>{previousPayments.map((payment, index) => <Pressable key={payment._id || `${payment.date}-${index}`} onPress={() => router.push({ pathname: "/system/payment-receipt", params: { id, rentId: selectedRentEntry._id, paymentIndex: index, returnTo: "/system/rent-form", returnTenantId: id, returnMonth: key, returnRentReturnTo: returnTo } })} style={styles.previousReceiptButton}><FileText size={18} color={colors.primary} /><Text style={styles.previousReceiptText}>Receipt {index + 1} · Rs. {Number(payment.amount ?? payment.rentAmount ?? 0).toLocaleString("en-IN")}</Text></Pressable>)}</View> : null}
+      {previousPayments.length ? <View style={styles.previousReceipts}><Text style={styles.previousReceiptsTitle}>Previous receipts for {key}</Text>{previousPayments.map((payment, index) => <Pressable key={payment._id || `${payment.date}-${index}`} onPress={() => router.push({ pathname: "/system/payment-receipt", params: { id, rentId: selectedRentEntry._id, paymentIndex: index, returnTo: "/system/rent-form", returnTenantId: id, returnMonth: key, returnRentReturnTo: returnTo } })} style={styles.previousReceiptButton}><FileText size={18} color={RENT_ACCENT} /><Text style={styles.previousReceiptText}>Receipt {index + 1} · Rs. {Number(payment.amount ?? payment.rentAmount ?? 0).toLocaleString("en-IN")}</Text></Pressable>)}</View> : null}
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Pressable onPress={saveRent} disabled={saving} style={[styles.saveButton, saving && styles.disabled]}>{saving ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.saveText}>Record payment</Text>}</Pressable>
+      </View>
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  content: { width: "100%", maxWidth: 620, alignSelf: "center", paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 },
+  screen: { flex: 1, backgroundColor: "#F3F6FF" },
+  pageScroll: { flex: 1 },
+  pageScrollContent: { flexGrow: 1, paddingBottom: 12 },
+  content: { width: "100%", maxWidth: 620, alignSelf: "center", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  header: { width: "100%", minHeight: 58, paddingHorizontal: 20, flexDirection: "row", flexWrap: "nowrap", alignItems: "center", backgroundColor: colors.background },
-  iconButton: { width: 44, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.text, fontSize: 25, fontWeight: "700" },
-  subtitle: { marginHorizontal: 20, marginTop: -2, marginBottom: 8, color: colors.muted, fontSize: 12 },
-  duePanel: { marginTop: 8, padding: 12, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 7, backgroundColor: colors.dangerSoft },
-  duePanelClear: { borderColor: colors.successSoft, backgroundColor: colors.successSoft },
+  header: { width: "100%", minHeight: 82, paddingHorizontal: 15, paddingVertical: 10, flexDirection: "row", flexWrap: "nowrap", alignItems: "center", backgroundColor: RENT_ACCENT },
+  iconButton: { width: 42, height: 42, marginRight: 8, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,.42)", borderRadius: 12, backgroundColor: "rgba(255,255,255,.12)" },
+  headerCopy: { flex: 1, minWidth: 0 },
+  title: { color: "#FFF", fontSize: 21, fontWeight: "900" },
+  headerHint: { marginTop: 3, color: "#EAF0FF", fontSize: 11, fontWeight: "600" },
+  subtitle: { marginHorizontal: 16, marginTop: 12, marginBottom: 0, padding: 12, color: colors.text, fontSize: 13, fontWeight: "700", borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 12, backgroundColor: "#FFF" },
+  duePanel: { marginTop: 8, padding: 14, borderWidth: 1, borderColor: "#FFD8D1", borderRadius: 14, backgroundColor: "#FFF7F5" },
+  duePanelClear: { borderColor: "#DCE5FF", backgroundColor: "#F5F7FF" },
   dueHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  dueTitle: { color: colors.danger, fontSize: 14, fontWeight: "700" },
+  dueTitle: { color: colors.danger, fontSize: 14, fontWeight: "900" },
   dueHint: { marginTop: 3, color: colors.muted, fontSize: 10 },
-  dueTotal: { marginLeft: 10, color: colors.danger, fontSize: 16, fontWeight: "700" },
+  dueTotal: { marginLeft: 10, color: colors.danger, fontSize: 16, fontWeight: "900" },
   dueClearText: { color: colors.success },
   dueMonths: { paddingTop: 11, gap: 8 },
-  dueMonth: { minWidth: 138, padding: 10, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 6, backgroundColor: colors.surface },
-  dueMonthSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  dueMonth: { minWidth: 138, padding: 11, borderWidth: 1, borderColor: "#FFD8D1", borderRadius: 11, backgroundColor: "#FFF" },
+  dueMonthSelected: { borderColor: RENT_ACCENT, backgroundColor: RENT_ACCENT },
   dueMonthName: { color: colors.danger, fontSize: 13, fontWeight: "700" },
   dueMonthAmount: { marginTop: 5, color: colors.danger, fontSize: 12, fontWeight: "700" },
   dueMonthMeta: { marginTop: 4, color: colors.muted, fontSize: 9 },
   dueMonthSelectedText: { color: colors.surface },
-  dueMonthSelectedMeta: { color: colors.primarySoft },
-  label: { marginTop: 16, marginBottom: 7, color: colors.muted, fontSize: 14, fontWeight: "600" },
-  input: { height: 50, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface, fontSize: 16 },
+  dueMonthSelectedMeta: { color: "#EAF0FF" },
+  label: { marginTop: 16, marginBottom: 7, color: colors.text, fontSize: 13, fontWeight: "800" },
+  input: { height: 50, paddingHorizontal: 14, borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 11, backgroundColor: "#FFF", color: colors.text, fontSize: 15 },
   multiline: { height: 76, paddingTop: 13, textAlignVertical: "top" },
-  monthPicker: { height: 52, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface },
+  monthPicker: { height: 52, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 11, backgroundColor: "#FFF" },
   monthButton: { width: 48, height: 50, alignItems: "center", justifyContent: "center" },
   monthCenter: { flex: 1, alignItems: "center" },
-  monthText: { color: colors.text, fontSize: 16, fontWeight: "700" },
-  summaryCard: { marginTop: 12, padding: 12, borderRadius: 7, backgroundColor: colors.primarySoft },
-  summaryTitle: { color: colors.primaryDark, fontSize: 14, fontWeight: "800" },
+  monthText: { color: colors.text, fontSize: 16, fontWeight: "800" },
+  summaryCard: { marginTop: 14, padding: 14, borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 15, backgroundColor: "#FFF" },
+  summaryTitle: { color: RENT_ACCENT, fontSize: 15, fontWeight: "900" },
   infoBanner: { marginTop: 10, padding: 10, borderRadius: 7, backgroundColor: "#EEF4FF" },
   infoBannerText: { color: "#2459D3", fontSize: 12, fontWeight: "700" },
-  splitRow: { marginTop: 10, paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: colors.border },
+  splitRow: { marginTop: 10, padding: 11, borderWidth: 1, borderColor: "#E4E9F7", borderRadius: 11, backgroundColor: "#FAFBFF" },
   splitLabel: { color: colors.text, fontSize: 13, fontWeight: "800" },
-  splitValue: { marginTop: 3, color: colors.primaryDark, fontSize: 18, fontWeight: "900" },
+  splitValue: { marginTop: 3, color: RENT_ACCENT, fontSize: 18, fontWeight: "900" },
   splitMeta: { marginTop: 3, color: colors.muted, fontSize: 11, fontWeight: "700" },
   discountMeta: { marginTop: 3, color: colors.muted, fontSize: 11, fontWeight: "700" },
-  previousReceipts: { marginTop: 18, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 8, backgroundColor: colors.surface },
+  previousReceipts: { marginTop: 18, padding: 12, borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 13, backgroundColor: "#FFF" },
   previousReceiptsTitle: { color: colors.text, fontSize: 14, fontWeight: "800" },
-  previousReceiptButton: { minHeight: 42, marginTop: 9, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 6, backgroundColor: colors.primarySoft },
+  previousReceiptButton: { minHeight: 44, marginTop: 9, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, backgroundColor: "#F0F3FF" },
   previousReceiptText: { color: colors.primaryDark, fontSize: 12, fontWeight: "700" },
-  addLightBillButton: { minHeight: 42, marginTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderColor: colors.primary, borderRadius: 7, backgroundColor: colors.surface },
-  addLightBillText: { color: colors.primary, fontSize: 13, fontWeight: "800" },
+  addLightBillButton: { minHeight: 44, marginTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderColor: RENT_ACCENT, borderRadius: 11, backgroundColor: "#FFF" },
+  addLightBillText: { color: RENT_ACCENT, fontSize: 13, fontWeight: "800" },
   totalRow: { marginTop: 12, flexDirection: "row", justifyContent: "space-between", gap: 8 },
   summaryLabel: { color: colors.muted, fontSize: 11 },
   summaryValue: { marginTop: 5, color: colors.primaryDark, fontSize: 14, fontWeight: "700" },
-  segment: { height: 48, padding: 3, flexDirection: "row", borderRadius: 7, backgroundColor: colors.border },
-  segmentButton: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 5 },
-  segmentActive: { backgroundColor: colors.surface },
+  updateTypeCard: { padding: 10, borderWidth: 1, borderColor: "#DCE5FF", borderRadius: 13, backgroundColor: "#FFF" },
+  updateTypeOptions: { flexDirection: "row", gap: 8 },
+  updateTypeOption: { flex: 1, minHeight: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D6DFF5", borderRadius: 10, backgroundColor: "#FFF" },
+  updateTypeOptionActive: { borderColor: RENT_ACCENT, backgroundColor: "#EEF1FF" },
+  updateTypeText: { color: colors.muted, textAlign: "center", fontSize: 12, fontWeight: "800" },
+  updateTypeTextActive: { color: RENT_ACCENT },
+  updateTypeHint: { marginTop: 8, color: colors.muted, fontSize: 11, lineHeight: 16 },
+  segment: { height: 48, padding: 3, flexDirection: "row", borderRadius: 11, backgroundColor: "#E6EAFE" },
+  segmentButton: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 9 },
+  segmentActive: { backgroundColor: "#FFF", elevation: 2 },
   segmentText: { color: colors.muted, fontWeight: "600" },
-  segmentTextActive: { color: colors.primary },
+  segmentTextActive: { color: RENT_ACCENT },
   error: { marginTop: 14, color: colors.danger },
-  saveButton: { height: 50, marginTop: 24, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primary },
+  saveButton: { height: 52, marginTop: 24, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: RENT_ACCENT, elevation: 3 },
   saveText: { color: colors.surface, fontWeight: "700" },
   disabled: { opacity: 0.5 },
 });

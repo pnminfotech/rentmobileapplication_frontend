@@ -17,8 +17,53 @@ export async function loginSaas(email, password) {
   return data;
 }
 
+export async function requestSaasLoginEmailCode(email) {
+  const { data } = await api.post("/saas/auth/login/request-email-code", { email });
+  return data;
+}
+
+export async function requestSaasLoginPhoneCode(phone, purpose = "credential_setup") {
+  const { data } = await api.post("/saas/auth/login/request-phone-code", { phone, purpose });
+  return data;
+}
+
+export async function verifySaasLoginPhoneCode(challengeId, code) {
+  const { data } = await api.post("/saas/auth/login/verify-phone-code", { challengeId, code });
+  if (data.token) await saveAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
+export async function resendSaasLoginPhoneCode(challengeId) {
+  const { data } = await api.post("/saas/auth/login/resend-phone-code", { challengeId });
+  return data;
+}
+
+export async function setupSaasCredentials(setupToken, email, password) {
+  const { data } = await api.post("/saas/auth/login/setup-credentials", { setupToken, email, password });
+  if (data.token) await saveAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
 export async function verifySaasLoginEmailCode(challengeId, code) {
   const { data } = await api.post("/saas/auth/login/verify-email", { challengeId, code });
+  if (data.token) await saveAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
+export async function verifySaasLoginSecurityPin(challengeId, pin) {
+  const { data } = await api.post("/saas/auth/login/verify-security-pin", { challengeId, pin });
+  await saveAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
+export async function setupSaasLoginSecurityPin(challengeId, pin) {
+  const { data } = await api.post("/saas/auth/login/setup-security-pin", { challengeId, pin });
+  await saveAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
+export async function resetSaasLoginSecurityPin(challengeId, pin) {
+  const { data } = await api.post("/saas/auth/login/reset-security-pin", { challengeId, pin });
   await saveAuthSession({ token: data.token, user: data.user });
   return data;
 }
@@ -65,6 +110,16 @@ export async function quoteReferralCode(payload) {
 
 export async function getAppBootstrap() {
   const { data } = await api.get("/saas/app/bootstrap");
+  return data;
+}
+
+export async function saveBusinessProfile(payload) {
+  const { data } = await api.put("/saas/app/profile", payload);
+  return data;
+}
+
+export async function savePropertyTypes(types, canteenEnabled = false) {
+  const { data } = await api.put("/saas/onboarding/property-types", { types, canteenEnabled });
   return data;
 }
 
@@ -118,7 +173,19 @@ export async function getOrganizationVacantUnits(organizationId) {
   return data;
 }
 
+// Kept separately for the Superadmin support screen. The endpoint now returns
+// both occupied and vacant units, including any active tenant details.
+export async function getOrganizationSupportUnits(organizationId) {
+  const { data } = await api.get(`/saas/admin/organizations/${organizationId}/vacant-units`);
+  return data;
+}
+
 export async function removeOrganizationVacantUnit(organizationId, unitId, payload) {
+  const { data } = await api.delete(`/saas/admin/organizations/${organizationId}/vacant-units/${unitId}`, { data: payload });
+  return data;
+}
+
+export async function retireOrganizationUnit(organizationId, unitId, payload) {
   const { data } = await api.delete(`/saas/admin/organizations/${organizationId}/vacant-units/${unitId}`, { data: payload });
   return data;
 }
@@ -210,6 +277,16 @@ export async function resetSecurityPin(payload) {
 
 export async function getSystemDashboard() {
   const { data } = await api.get("/saas/dashboard");
+  return data;
+}
+
+export async function getSuperadminGrievances() {
+  const { data } = await api.get("/superadmin/grievances");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function updateSuperadminGrievance(id, payload) {
+  const { data } = await api.patch(`/superadmin/grievances/${id}`, payload);
   return data;
 }
 

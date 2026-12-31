@@ -82,6 +82,10 @@ export default function TrialUnitSetupScreen() {
         router.replace("/superadmin");
         return;
       }
+      if (data.access?.needsPropertySelection) {
+        router.replace("/property-types");
+        return;
+      }
       if (data.access?.expired || data.access?.needsPayment) {
         router.replace("/subscription-expired");
         return;

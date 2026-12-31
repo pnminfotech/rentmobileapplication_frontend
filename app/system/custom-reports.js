@@ -52,20 +52,27 @@ function occupancyData(units, tenants, endDate) {
     const left = tenant.leaveDate ? new Date(tenant.leaveDate) : null;
     return (!joined || joined <= asOf) && (!left || left > asOf);
   });
-  const types = { bed: { label: "Hostel Beds", total: 0, occupied: 0 }, room: { label: "Residential Rooms", total: 0, occupied: 0 }, shop: { label: "Commercial Shop", total: 0, occupied: 0 } };
+  const types = new Map();
   units.forEach((unit) => {
-    const type = types[unit.propertyType] ? unit.propertyType : "bed";
-    const slots = type === "bed" ? (unit.beds || []).map((bed) => bed.bedNo) : [unit.beds?.[0]?.bedNo || "unit"];
+    const type = ["bed", "room", "shop"].includes(unit.propertyType) ? unit.propertyType : "bed";
+    if (unit.isPlaceholder) return;
+    const label = PROPERTY_TYPE_LABELS[type];
+    if (!label) return;
+    if (!types.has(type)) types.set(type, { label, total: 0, occupied: 0 });
+    const typeStats = types.get(type);
+    const slots = type === "bed"
+      ? (Array.isArray(unit.beds) && unit.beds.length ? unit.beds.map((bed) => bed.bedNo) : Array.from({ length: Number(unit.bedCount || 0) }, (_, index) => String(index + 1)))
+      : [unit.beds?.[0]?.bedNo || (type === "shop" ? "SHOP-1" : "ROOM-1")];
     slots.forEach((bedNo) => {
-      types[type].total += 1;
+      typeStats.total += 1;
       const occupied = active.some((tenant) => {
         const sameUnit = tenant.roomId ? String(tenant.roomId) === String(unit._id) : String(tenant.category || "") === String(unit.category || "") && String(tenant.roomNo || "") === String(unit.roomNo || "");
-        return sameUnit && (type !== "bed" || String(tenant.bedNo || "") === String(bedNo));
+        return propertyTypeFromTenant(tenant) === type && sameUnit && (type !== "bed" || String(tenant.bedNo || "") === String(bedNo));
       });
-      if (occupied) types[type].occupied += 1;
+      if (occupied) typeStats.occupied += 1;
     });
   });
-  return Object.values(types).map((row) => ({ ...row, vacant: Math.max(row.total - row.occupied, 0) }));
+  return Array.from(types.values()).map((row) => ({ ...row, vacant: Math.max(row.total - row.occupied, 0) }));
 }
 
 export default function CustomReportsScreen() {
@@ -111,10 +118,13 @@ export default function CustomReportsScreen() {
   }, [activeType, endDate, startDate]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const propertyTypes = useMemo(() => allowedUnitTypes(unitAccess).map((item) => ({ ...item, label: PROPERTY_TYPE_LABELS[item.value] || item.label })), [unitAccess]);
+  const propertyTypes = useMemo(() => {
+    const actualTypes = new Set(units.filter((unit) => !unit.isPlaceholder).map((unit) => safeType(unit.propertyType)));
+    return allowedUnitTypes(unitAccess).filter((item) => actualTypes.has(item.value)).map((item) => ({ ...item, label: PROPERTY_TYPE_LABELS[item.value] || item.label }));
+  }, [unitAccess, units]);
   const allowedTypeValues = useMemo(() => new Set(propertyTypes.map((item) => item.value)), [propertyTypes]);
   const allowedTenants = useMemo(() => tenants.filter((tenant) => allowedTypeValues.has(propertyTypeFromTenant(tenant))), [allowedTypeValues, tenants]);
-  const allowedUnits = useMemo(() => units.filter((unit) => allowedTypeValues.has(safeType(unit.propertyType))), [allowedTypeValues, units]);
+  const allowedUnits = useMemo(() => units.filter((unit) => !unit.isPlaceholder && allowedTypeValues.has(safeType(unit.propertyType))), [allowedTypeValues, units]);
 
   const rows = useMemo(() => allowedTenants.map((tenant) => ({ tenant, type: propertyTypeFromTenant(tenant), ...(rangeRows.get(String(tenant._id)) || {}) })).filter((row) => Number(row.expected || 0) > 0 || Number(row.collected || 0) > 0), [allowedTenants, rangeRows]);
   const visibleRows = useMemo(() => reportConfig === "combined" ? rows : rows.filter((row) => row.type === activeType), [activeType, reportConfig, rows]);
@@ -122,7 +132,7 @@ export default function CustomReportsScreen() {
   const dueRows = visibleRows.filter((row) => Number(row.pending || 0) > 0);
   const occupancy = useMemo(() => occupancyData(allowedUnits, allowedTenants, endDate), [allowedTenants, allowedUnits, endDate]);
   const visibleOccupancy = useMemo(() => {
-    if (reportConfig === "separated") return occupancy.filter((row) => row.label.toLowerCase().startsWith(activeType === "bed" ? "beds" : activeType));
+    if (reportConfig === "separated") return occupancy.filter((row) => row.label === PROPERTY_TYPE_LABELS[activeType]);
     const total = occupancy.reduce((sum, row) => ({ label: "All units", total: sum.total + row.total, occupied: sum.occupied + row.occupied, vacant: sum.vacant + row.vacant }), { label: "All units", total: 0, occupied: 0, vacant: 0 });
     return [total];
   }, [activeType, occupancy, reportConfig]);

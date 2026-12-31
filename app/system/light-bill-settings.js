@@ -1,21 +1,24 @@
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useRouter } from "expo-router";
-import { ArrowLeft, Check, IndianRupee, Save, Zap } from "lucide-react-native";
+import { Check, ChevronDown, IndianRupee, X } from "lucide-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getSystemDashboard } from "../../src/api/saasApi";
 import { getLightBillSettings, updateLightBillSettings } from "../../src/api/lightBillApi";
 import { allowedUnitTypes, isTypeAllowed } from "../../src/utils/subscriptionAccess";
-import { systemColors as colors, systemShadow } from "../../src/theme/systemTheme";
+
+const LIGHT_BILL_BLUE = "#3977EF";
 
 const MODE_OPTIONS = {
   bed: [
     { value: "owner_only", title: "Owner pays the bill", subtitle: "Only record the hostel light bill. It will not be added to tenant rent." },
-    { value: "fixed_per_tenant", title: "Same fixed amount for every tenant", subtitle: "Example: collect Rs. 300 per tenant every month with rent." },
+    { value: "fixed_per_tenant", title: "Fixed amount per tenant", subtitle: "Example: collect Rs. 300 per tenant every month with rent." },
     { value: "room_meter_rate", title: "Meter rate", subtitle: "Enter readings. Units above the included limit are charged at your set rate and split between active room tenants." },
     { value: "room_meter_actual_bill", title: "Actual bill split", subtitle: "Enter readings and the actual bill amount. Only the proportion above the included limit is split between active room tenants." },
-    { value: "common_hostel_bill", title: "One common hostel bill", subtitle: "Use one bill for the entire hostel when rooms do not have separate meters." },
+    { value: "common_owner_bill", title: "One common hostel bill - owner pays", subtitle: "Record one bill for the entire hostel without adding it to tenant rent." },
+    { value: "common_meter_split", title: "One common hostel bill - split among tenants", subtitle: "Divide one hostel bill equally between active tenants." },
   ],
   room: [
     { value: "owner_only", title: "Owner pays the bill", subtitle: "Only record the room light bill. It will not be added to tenant rent." },
@@ -36,8 +39,8 @@ const LEGACY_MODE_ALIASES = {
   tenant_direct: "owner_only",
   included_extra_split: "room_meter_rate",
   room_meter_split: "room_meter_rate",
+  common_hostel_bill: "common_owner_bill",
 };
-const COMMON_HOSTEL_MODES = new Set(["common_owner_bill", "common_meter_split"]);
 
 const EMPTY_PROPERTY = {
   enabled: false,
@@ -52,9 +55,9 @@ const EMPTY_PROPERTY = {
 };
 
 const PROPERTY_HINT = {
-  bed: "Hostel beds",
-  room: "Residential rooms",
-  shop: "Commercial shops",
+  bed: "Hostel Beds",
+  room: "Residential Rooms",
+  shop: "Commercial Shops",
 };
 
 function amountText(value) {
@@ -66,7 +69,7 @@ function normalizeProperty(settings = {}) {
   const mode = LEGACY_MODE_ALIASES[settings.mode] || settings.mode || "owner_only";
   return {
     ...EMPTY_PROPERTY,
-    enabled: Boolean(settings.enabled) || mode !== "none",
+    enabled: Boolean(settings.enabled),
     mode: mode === "none" ? "owner_only" : mode,
     addToRentCollection: canRecover(mode),
     fixedAmount: amountText(settings.fixedAmount),
@@ -89,7 +92,7 @@ function normalizeSettings(settings = {}) {
 function moneyInput(value, onChange, placeholder = "0") {
   return (
     <View style={styles.moneyField}>
-      <IndianRupee size={15} color={colors.deep} />
+      <IndianRupee size={15} color={LIGHT_BILL_BLUE} />
       <TextInput
         value={value}
         onChangeText={(text) => onChange(text.replace(/[^\d.]/g, ""))}
@@ -137,11 +140,14 @@ function settingModeTitle(type, mode) {
 
 export default function LightBillSettingsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [form, setForm] = useState(normalizeSettings());
   const [unitAccess, setUnitAccess] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [openScenario, setOpenScenario] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -159,31 +165,32 @@ export default function LightBillSettingsScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const visibleTypes = useMemo(() => allowedUnitTypes(unitAccess).filter((type) => isTypeAllowed(type.value, unitAccess)), [unitAccess]);
+  const enabledCount = visibleTypes.filter((type) => form[type.value]?.enabled).length;
+  const panelHeight = Math.min(windowHeight - insets.top - insets.bottom - 24, 190 + visibleTypes.length * 94 + enabledCount * 45 + (openScenario ? 180 : 0));
 
   function setProperty(type, patch) {
     setForm((current) => ({ ...current, [type]: { ...current[type], ...patch } }));
   }
 
-function applyMode(type, mode) {
-    const savedMode = mode === "common_hostel_bill" ? "common_owner_bill" : mode;
+  function applyMode(type, mode) {
+    setOpenScenario("");
     setProperty(type, {
       enabled: true,
-      mode: savedMode,
-      addToRentCollection: canRecover(savedMode),
+      mode,
+      addToRentCollection: canRecover(mode),
     });
   }
 
   function selectMode(type, mode) {
-    const savedMode = mode === "common_hostel_bill" ? "common_owner_bill" : mode;
     const current = form[type] || EMPTY_PROPERTY;
-    if (!current.enabled || current.mode === savedMode) {
+    if (!current.enabled || current.mode === mode) {
       applyMode(type, mode);
       return;
     }
 
     Alert.alert(
       "Change light bill rule?",
-      `${PROPERTY_HINT[type]} will change from ${settingModeTitle(type, current.mode)} to ${settingModeTitle(type, savedMode)}. Existing bills and recorded rent payments will not change. New bills and rent calculations will use the new rule after you save.`,
+      `${PROPERTY_HINT[type]} will change from ${settingModeTitle(type, current.mode)} to ${settingModeTitle(type, mode)}. Existing bills and recorded rent payments will not change. New bills and rent calculations will use the new rule after you save.`,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Change rule", style: "destructive", onPress: () => applyMode(type, mode) },
@@ -247,155 +254,111 @@ function applyMode(type, mode) {
     }
   }
 
-  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={colors.deep} /></View>;
+  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={LIGHT_BILL_BLUE} /></View>;
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: 140 }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}><ArrowLeft size={22} color={colors.text} /></Pressable>
-        <View style={styles.headerText}>
-          <Text style={styles.eyebrow}>LIGHT BILL SETUP</Text>
-          <Text style={styles.title}>Light Bill Settings</Text>
-          <Text style={styles.subtitle}>Choose how electricity billing works for each property type.</Text>
-        </View>
-      </View>
-
-      <View style={styles.hero}>
-        <View style={styles.heroIcon}><Zap size={24} color={colors.deep} /></View>
-        <View style={styles.heroText}>
-          <Text style={styles.heroTitle}>Billing scenario</Text>
-          <Text style={styles.heroSubtitle}>Pick one simple rule. The app will use it while adding bills and collecting rent.</Text>
-        </View>
-      </View>
-
-      {visibleTypes.map((type) => {
-        const property = form[type.value] || EMPTY_PROPERTY;
-        const activeMode = property.mode || "none";
-        return (
-            <View key={type.value} style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>{PROPERTY_HINT[type.value]}</Text>
-              <Text style={[styles.statusBadge, property.enabled && styles.statusBadgeActive]}>{property.enabled ? "Enabled" : "Not used"}</Text>
-            </View>
-            {(MODE_OPTIONS[type.value] || []).map((option) => {
-              const selected = option.value === "common_hostel_bill"
-                ? COMMON_HOSTEL_MODES.has(activeMode)
-                : activeMode === option.value;
-              return (
-                <Pressable key={option.value} onPress={() => selectMode(type.value, option.value)} style={[styles.option, selected && styles.optionActive]}>
-                  <View style={styles.optionText}>
-                    <Text style={styles.optionTitle}>{option.title}</Text>
-                    <Text style={styles.optionSubtitle}>{option.subtitle}</Text>
-                  </View>
-                  {selected ? <Check size={19} color={colors.deep} /> : null}
-                </Pressable>
-              );
-            })}
-
-            {property.enabled ? (
-              <View style={styles.configBox}>
-                {needsFixedAmount(activeMode) ? (
-                  <View>
-                    <Text style={styles.label}>Fixed monthly amount</Text>
-                    {moneyInput(property.fixedAmount, (value) => setProperty(type.value, { fixedAmount: value }))}
-                  </View>
-                ) : null}
-                {needsRate(activeMode) ? (
-                  <View>
-                    <Text style={styles.label}>Rate per unit</Text>
-                    {moneyInput(property.ratePerUnit, (value) => setProperty(type.value, { ratePerUnit: value }))}
-                  </View>
-                ) : null}
-                {needsIncludedUnits(type.value, activeMode) ? (
-                  <View>
-                    <Text style={styles.label}>Included units per room</Text>
-                    {unitInput(property.includedUnits, (value) => setProperty(type.value, { includedUnits: value }))}
-                    <Text style={styles.infoText}>Example: if 100 units are included, tenants only share the bill for units consumed after 100.</Text>
-                  </View>
-                ) : null}
-                {type.value === "bed" && COMMON_HOSTEL_MODES.has(activeMode) ? (
-                  <View>
-                    <Text style={styles.label}>Who pays this common bill?</Text>
-                    <View style={styles.commonChoiceRow}>
-                      <Pressable onPress={() => selectMode("bed", "common_hostel_bill")} style={[styles.commonChoice, activeMode === "common_owner_bill" && styles.commonChoiceActive]}>
-                        <Text style={[styles.commonChoiceText, activeMode === "common_owner_bill" && styles.commonChoiceTextActive]}>Owner pays</Text>
-                      </Pressable>
-                      <Pressable onPress={() => selectMode("bed", "common_meter_split")} style={[styles.commonChoice, activeMode === "common_meter_split" && styles.commonChoiceActive]}>
-                        <Text style={[styles.commonChoiceText, activeMode === "common_meter_split" && styles.commonChoiceTextActive]}>Split among tenants</Text>
-                      </Pressable>
-                    </View>
-                    <Text style={styles.infoText}>{activeMode === "common_owner_bill" ? "The bill is recorded for the whole hostel and not added to tenant rent." : "The bill is divided equally among all active hostel tenants for the billing month."}</Text>
-                  </View>
-                ) : null}
-                {activeMode === "owner_only" ? (
-                  <Text style={styles.infoText}>This bill will appear in Light bills and reports as owner/admin paid. It will not be added in tenant rent.</Text>
-                ) : null}
-                <Text style={styles.label}>Notes</Text>
-                <TextInput
-                  value={property.notes}
-                  onChangeText={(value) => setProperty(type.value, { notes: value })}
-                  placeholder="Optional instructions for this billing flow"
-                  multiline
-                  style={[styles.input, styles.notesInput]}
-                />
-              </View>
-            ) : null}
+    <KeyboardAvoidingView style={[styles.screen, { paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={[styles.modalShell, { height: panelHeight }]}>
+        <View style={styles.header}>
+          <View style={styles.headerText}>
+            <Text style={styles.title}>Light bill settings</Text>
+            <Text style={styles.subtitle}>Choose how electricity is recorded and recovered with rent.</Text>
           </View>
-        );
-      })}
+          <Pressable onPress={() => router.back()} style={styles.closeButton} accessibilityLabel="Close light bill settings"><X size={19} color="#FFFFFF" /></Pressable>
+        </View>
 
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          {visibleTypes.map((type) => {
+            const property = form[type.value] || EMPTY_PROPERTY;
+            const activeMode = property.mode || "owner_only";
+            return (
+              <View key={type.value} style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <View style={styles.sectionHeading}>
+                    <Text style={styles.sectionTitle}>{PROPERTY_HINT[type.value]}</Text>
+                    <Text style={styles.sectionSubtitle}>{property.enabled ? settingModeTitle(type.value, activeMode) : "Not configured"}</Text>
+                  </View>
+                  <Pressable onPress={() => { setOpenScenario(""); setProperty(type.value, { enabled: !property.enabled }); }} accessibilityRole="switch" accessibilityState={{ checked: property.enabled }} style={[styles.switchTrack, property.enabled && styles.switchTrackActive]}>
+                    <View style={[styles.switchThumb, property.enabled && styles.switchThumbActive]} />
+                  </Pressable>
+                </View>
 
-      <Pressable onPress={save} disabled={saving} style={[styles.saveButton, saving && styles.disabled]}>
-        {saving ? <ActivityIndicator color={colors.surface} /> : <><Save size={19} color={colors.surface} /><Text style={styles.saveText}>Save light bill settings</Text></>}
-      </Pressable>
-    </ScrollView>
+                {property.enabled ? (
+                  <View style={styles.configBox}>
+                    <View style={styles.field}>
+                      <Text style={styles.label}>Billing scenario</Text>
+                      <Pressable onPress={() => setOpenScenario((current) => current === type.value ? "" : type.value)} style={[styles.select, openScenario === type.value && styles.selectOpen]} accessibilityRole="button" accessibilityState={{ expanded: openScenario === type.value }}>
+                        <Text style={styles.selectText} numberOfLines={2}>{settingModeTitle(type.value, activeMode)}</Text>
+                        <ChevronDown size={17} color="#18345F" />
+                      </Pressable>
+                      {openScenario === type.value ? <View style={styles.optionList}>
+                        {(MODE_OPTIONS[type.value] || []).map((option) => <Pressable key={option.value} onPress={() => selectMode(type.value, option.value)} style={[styles.option, activeMode === option.value && styles.optionActive]}>
+                          <Text style={[styles.optionTitle, activeMode === option.value && styles.optionTitleActive]}>{option.title}</Text>
+                          {activeMode === option.value ? <Check size={16} color={LIGHT_BILL_BLUE} /> : null}
+                        </Pressable>)}
+                      </View> : null}
+                    </View>
+                    {needsFixedAmount(activeMode) ? <View style={styles.field}><Text style={styles.label}>Fixed monthly amount</Text>{moneyInput(property.fixedAmount, (value) => setProperty(type.value, { fixedAmount: value }))}</View> : null}
+                    {needsRate(activeMode) ? <View style={styles.field}><Text style={styles.label}>Rate per unit</Text>{moneyInput(property.ratePerUnit, (value) => setProperty(type.value, { ratePerUnit: value }))}</View> : null}
+                    {needsIncludedUnits(type.value, activeMode) ? <View style={styles.field}><Text style={styles.label}>Included units per room</Text>{unitInput(property.includedUnits, (value) => setProperty(type.value, { includedUnits: value }))}</View> : null}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </ScrollView>
+
+        <View style={styles.footer}>
+          <Pressable onPress={() => router.back()} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
+          <Pressable onPress={save} disabled={saving} style={[styles.saveButton, saving && styles.disabled]}>
+            {saving ? <ActivityIndicator color="#FFFFFF" /> : <><Check size={18} color="#FFFFFF" /><Text style={styles.saveText}>Save settings</Text></>}
+          </Pressable>
+        </View>
+      </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.screen },
-  content: { width: "100%", maxWidth: 720, alignSelf: "center", padding: 16, paddingBottom: 40 },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.screen },
-  header: { marginBottom: 14, flexDirection: "row", alignItems: "flex-start" },
-  backButton: { width: 42, height: 42, marginRight: 6, alignItems: "center", justifyContent: "center" },
+  screen: { flex: 1, paddingHorizontal: 12, justifyContent: "center", backgroundColor: "#7C8AA5" },
+  loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#F6F8FF" },
+  modalShell: { width: "100%", maxWidth: 720, alignSelf: "center", overflow: "hidden", borderRadius: 20, backgroundColor: "#FFFFFF" },
+  header: { minHeight: 88, paddingHorizontal: 18, paddingVertical: 15, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: LIGHT_BILL_BLUE },
   headerText: { flex: 1, minWidth: 0 },
-  eyebrow: { color: colors.deep, fontSize: 11, fontWeight: "900" },
-  title: { marginTop: 2, color: colors.text, fontSize: 27, fontWeight: "900" },
-  subtitle: { marginTop: 4, color: colors.muted, fontSize: 13, fontWeight: "700" },
-  hero: { marginBottom: 14, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.card, ...systemShadow },
-  heroIcon: { width: 50, height: 50, alignItems: "center", justifyContent: "center", borderRadius: 16, backgroundColor: colors.soft },
-  heroText: { flex: 1, marginLeft: 12 },
-  heroTitle: { color: colors.text, fontSize: 16, fontWeight: "900" },
-  heroSubtitle: { marginTop: 4, color: colors.muted, fontSize: 12, fontWeight: "700" },
-  section: { marginBottom: 14, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.card, ...systemShadow },
-  sectionHeader: { marginBottom: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "900" },
-  statusBadge: { overflow: "hidden", paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.pale, color: colors.muted, fontSize: 11, fontWeight: "900" },
-  statusBadgeActive: { backgroundColor: colors.soft, color: colors.deep },
-  option: { minHeight: 70, marginBottom: 8, padding: 12, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 13, backgroundColor: colors.screen },
-  optionActive: { borderColor: colors.deep, backgroundColor: colors.soft },
-  optionText: { flex: 1, minWidth: 0, marginRight: 10 },
-  optionTitle: { color: colors.text, fontSize: 14, fontWeight: "900" },
-  optionSubtitle: { marginTop: 4, color: colors.muted, fontSize: 12, fontWeight: "700" },
-  configBox: { marginTop: 4, padding: 12, borderRadius: 13, backgroundColor: colors.pale },
-  label: { marginTop: 10, marginBottom: 7, color: colors.muted, fontSize: 12, fontWeight: "900" },
-  input: { minHeight: 48, paddingHorizontal: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.card, color: colors.text, fontSize: 14, fontWeight: "700" },
-  notesInput: { minHeight: 74, paddingTop: 12, textAlignVertical: "top" },
-  moneyField: { height: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.card },
-  moneyInput: { flex: 1, marginLeft: 7, color: colors.text, fontSize: 15, fontWeight: "800" },
-  twoColumn: { flexDirection: "row", gap: 10 },
-  column: { flex: 1, minWidth: 0 },
-  infoText: { marginTop: 10, color: colors.muted, fontSize: 12, fontWeight: "700", lineHeight: 17 },
-  commonChoiceRow: { flexDirection: "row", gap: 8 },
-  commonChoice: { flex: 1, minHeight: 42, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.card },
-  commonChoiceActive: { borderColor: colors.deep, backgroundColor: colors.soft },
-  commonChoiceText: { color: colors.muted, fontSize: 12, fontWeight: "800", textAlign: "center" },
-  commonChoiceTextActive: { color: colors.deep },
-  error: { marginBottom: 12, color: colors.danger, fontWeight: "800" },
-  saveButton: { height: 52, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderRadius: 15, backgroundColor: colors.deep, ...systemShadow },
-  saveText: { color: colors.surface, fontSize: 15, fontWeight: "900" },
+  title: { color: "#FFFFFF", fontSize: 22, fontWeight: "900" },
+  subtitle: { marginTop: 4, color: "#EDF4FF", fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  closeButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.75)", borderRadius: 9, backgroundColor: "rgba(255,255,255,0.12)" },
+  scroll: { flex: 1 },
+  body: { padding: 12, paddingBottom: 18, gap: 10 },
+  section: { padding: 15, borderWidth: 1, borderColor: "#D9E4F7", borderRadius: 13, backgroundColor: "#FAFBFE" },
+  sectionHeader: { minHeight: 49, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  sectionHeading: { flex: 1, minWidth: 0 },
+  sectionTitle: { color: "#112A58", fontSize: 18, fontWeight: "900" },
+  sectionSubtitle: { marginTop: 3, color: "#60769B", fontSize: 12, fontWeight: "600" },
+  switchTrack: { width: 41, height: 24, padding: 3, borderRadius: 12, backgroundColor: "#C8D2DE", justifyContent: "center" },
+  switchTrackActive: { backgroundColor: LIGHT_BILL_BLUE },
+  switchThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: "#FFFFFF" },
+  switchThumbActive: { alignSelf: "flex-end" },
+  configBox: { marginTop: 13, gap: 12 },
+  field: { gap: 6 },
+  label: { color: "#2B4268", fontSize: 12, fontWeight: "800" },
+  select: { minHeight: 44, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: "#C9D9F6", borderRadius: 9, backgroundColor: "#FFFFFF" },
+  selectOpen: { borderColor: LIGHT_BILL_BLUE },
+  selectText: { flex: 1, color: "#17325A", fontSize: 13, fontWeight: "700" },
+  optionList: { overflow: "hidden", borderWidth: 1, borderColor: "#D5E0F4", borderRadius: 9, backgroundColor: "#FFFFFF" },
+  option: { minHeight: 42, paddingHorizontal: 10, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderBottomColor: "#EDF1F8" },
+  optionActive: { backgroundColor: "#EAF1FF" },
+  optionTitle: { flex: 1, color: "#203A63", fontSize: 12, fontWeight: "600" },
+  optionTitleActive: { color: LIGHT_BILL_BLUE, fontWeight: "900" },
+  input: { minHeight: 44, paddingHorizontal: 11, borderWidth: 1, borderColor: "#C9D9F6", borderRadius: 9, backgroundColor: "#FFFFFF", color: "#17325A", fontSize: 13, fontWeight: "600" },
+  moneyField: { height: 44, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#C9D9F6", borderRadius: 9, backgroundColor: "#FFFFFF" },
+  moneyInput: { flex: 1, marginLeft: 7, color: "#17325A", fontSize: 13, fontWeight: "700" },
+  error: { padding: 9, color: "#B82F34", fontSize: 12, fontWeight: "700", borderRadius: 8, backgroundColor: "#FFF0F0" },
+  footer: { minHeight: 74, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 10, borderTopWidth: 1, borderTopColor: "#DFE7F4", backgroundColor: "#F8FAFE" },
+  cancelButton: { minHeight: 42, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#B8CDF4", borderRadius: 9, backgroundColor: "#FFFFFF" },
+  cancelText: { color: "#2555A1", fontSize: 13, fontWeight: "800" },
+  saveButton: { minHeight: 42, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 9, backgroundColor: LIGHT_BILL_BLUE },
+  saveText: { color: "#FFFFFF", fontSize: 13, fontWeight: "900" },
   disabled: { opacity: 0.65 },
 });

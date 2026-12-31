@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowLeft, Check } from "lucide-react-native";
 
 import FormDateField, { toDateValue } from "../../src/components/FormDateField";
@@ -21,12 +22,12 @@ function shortDate(value) {
 
 export default function TenantLeaveScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id, returnTo = "/system/tenants" } = useLocalSearchParams();
   const [tenant, setTenant] = useState(null);
   const [leaveDate, setLeaveDate] = useState(toDateValue());
   const [preview, setPreview] = useState(null);
   const [deductFromDeposit, setDeductFromDeposit] = useState(true);
-  const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -66,20 +67,23 @@ export default function TenantLeaveScreen() {
           totalDeduction: deductFromDeposit ? totalDue : 0,
           refundableDeposit: refundable,
           amountDueFromTenant: amountDue,
-          note: note.trim(),
         },
       });
-      router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } });
+      router.replace(String(returnTo || "/system/tenants"));
     } catch (err) { setError(err.response?.data?.message || "Unable to mark tenant leaving."); }
     finally { setSaving(false); }
   }
 
-  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color="#536DFE" /></View>;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" stickyHeaderIndices={[0]}>
-      <View style={styles.header}><Pressable onPress={() => router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } })} style={styles.iconButton}><ArrowLeft size={22} color={colors.text} /></Pressable><View><Text style={styles.title}>Tenant leaving</Text><Text style={styles.subtitle}>{tenant?.name} | {formatTenantUnit(tenant || {})}</Text></View></View>
-      <FormDateField label="Leave date" value={leaveDate} onChange={setLeaveDate} minimumDate={new Date()} />
+    <ScrollView style={styles.screen} contentContainerStyle={styles.pageScrollContent} keyboardShouldPersistTaps="handled">
+      <View style={[styles.header, { paddingTop: 10 + insets.top }]}>
+        <Pressable onPress={() => router.replace(String(returnTo || "/system/tenants"))} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Back to tenants"><ArrowLeft size={21} color="#FFF" /></Pressable>
+        <View style={styles.headerText}><Text style={styles.title}>Tenant leaving</Text><Text style={styles.subtitle}>{tenant?.name} | {formatTenantUnit(tenant || {})}</Text></View>
+      </View>
+      <View style={styles.content}>
+      <FormDateField label="Leave date" value={leaveDate} onChange={setLeaveDate} minimumDate={new Date()} labelStyle={styles.label} buttonStyle={styles.dateButton} textStyle={styles.dateText} />
 
       <Text style={styles.sectionTitle}>Pending rent at leave date</Text>
       <View style={styles.dueList}>
@@ -114,20 +118,19 @@ export default function TenantLeaveScreen() {
         {amountDue > 0 ? <View style={styles.settlementRow}><Text style={styles.resultLabel}>Collect additionally</Text><Text style={styles.danger}>{money(amountDue)}</Text></View> : null}
       </View>
 
-      <Text style={styles.label}>Settlement note (optional)</Text>
-      <TextInput value={note} onChangeText={setNote} placeholder="Keys returned, damages, payment arrangement..." multiline style={styles.note} />
       <Text style={styles.info}>The tenant remains active until the selected leave date. Their unit becomes available after leaving.</Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Pressable onPress={confirmLeave} disabled={saving || !preview} style={[styles.saveButton, (saving || !preview) && styles.disabled]}>{saving ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.saveText}>Confirm leave and settlement</Text>}</Pressable>
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { width: "100%", maxWidth: 640, alignSelf: "center", padding: 20, paddingBottom: 40 }, loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  header: { flexDirection: "row", alignItems: "center", marginBottom: 6, backgroundColor: colors.background }, iconButton: { width: 44, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" }, title: { color: colors.text, fontSize: 24, fontWeight: "700" }, subtitle: { marginTop: 3, color: colors.muted, fontSize: 12 },
-  sectionTitle: { marginTop: 20, marginBottom: 8, color: colors.text, fontSize: 16, fontWeight: "700" }, dueList: { overflow: "hidden", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, clearText: { padding: 16, color: colors.success, textAlign: "center", fontWeight: "600" }, dueRow: { minHeight: 58, paddingHorizontal: 13, paddingVertical: 9, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft }, dueInfo: { flex: 1, paddingRight: 10 }, dueMonth: { color: colors.text, fontWeight: "700" }, dueMeta: { marginTop: 4, color: colors.muted, fontSize: 11 }, dueAmount: { color: colors.danger, fontWeight: "700" },
-  checkboxRow: { marginTop: 14, padding: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, checkbox: { width: 24, height: 24, marginRight: 11, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.subtle, borderRadius: 4 }, checkboxChecked: { borderColor: colors.primary, backgroundColor: colors.primary }, checkboxTitle: { color: colors.text, fontWeight: "700" }, checkboxHint: { marginTop: 3, color: colors.muted, fontSize: 10 },
-  settlement: { marginTop: 14, padding: 14, borderRadius: 7, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }, settlementRow: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, settlementLabel: { color: colors.muted }, settlementValue: { color: colors.text, fontWeight: "700" }, divider: { height: 1, marginVertical: 7, backgroundColor: colors.border }, resultLabel: { color: colors.text, fontWeight: "700" }, refund: { color: colors.success, fontSize: 17, fontWeight: "700" }, danger: { color: colors.danger, fontWeight: "700" },
-  label: { marginTop: 16, marginBottom: 7, color: colors.muted, fontSize: 14, fontWeight: "600" }, note: { height: 80, padding: 13, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, info: { marginTop: 12, color: colors.muted, fontSize: 11, lineHeight: 16 }, error: { marginTop: 14, color: colors.danger }, saveButton: { minHeight: 50, marginTop: 22, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.danger }, saveText: { color: colors.surface, fontWeight: "700" }, disabled: { opacity: 0.5 },
+  screen: { flex: 1, backgroundColor: "#F3F6FF" }, pageScrollContent: { flexGrow: 1, paddingBottom: 12 }, content: { width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 8, paddingBottom: 112 }, loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#F3F6FF" },
+  header: { minHeight: 78, paddingHorizontal: 15, paddingBottom: 10, flexDirection: "row", alignItems: "center", backgroundColor: "#536DFE" }, iconButton: { width: 42, height: 42, marginRight: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,.45)", borderRadius: 12, backgroundColor: "rgba(255,255,255,.12)" }, headerText: { flex: 1, minWidth: 0 }, title: { color: "#FFF", fontSize: 21, fontWeight: "900" }, subtitle: { marginTop: 3, color: "#EAF0FF", fontSize: 11, fontWeight: "600" },
+  sectionTitle: { marginTop: 17, marginBottom: 2, paddingBottom: 8, color: "#536DFE", fontSize: 16, fontWeight: "900", borderBottomWidth: 1, borderBottomColor: "#DCE5FF" }, dueList: { gap: 8 }, clearText: { padding: 16, overflow: "hidden", borderWidth: 1, borderColor: "#BDEBD8", borderRadius: 14, color: "#168654", backgroundColor: "#E8FBF2", textAlign: "left", fontWeight: "700" }, dueRow: { minHeight: 70, paddingHorizontal: 13, paddingVertical: 11, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 13, backgroundColor: "#FFF" }, dueInfo: { flex: 1, paddingRight: 10 }, dueMonth: { color: "#16254A", fontSize: 13, fontWeight: "900" }, dueMeta: { marginTop: 4, color: "#647394", fontSize: 11 }, dueAmount: { color: "#C43E32", fontSize: 14, fontWeight: "900" },
+  checkboxRow: { marginTop: 2, padding: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 14, backgroundColor: "#FFF" }, checkbox: { width: 25, height: 25, marginRight: 11, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#AEB9D4", borderRadius: 7 }, checkboxChecked: { borderColor: "#536DFE", backgroundColor: "#536DFE" }, checkboxTitle: { color: "#16254A", fontSize: 13, fontWeight: "900" }, checkboxHint: { marginTop: 3, color: "#647394", fontSize: 10, lineHeight: 15 },
+  settlement: { marginTop: 2, padding: 14, borderRadius: 14, backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DCE3F8", elevation: 2 }, settlementRow: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, settlementLabel: { color: "#647394", fontSize: 13 }, settlementValue: { color: "#16254A", fontSize: 14, fontWeight: "900" }, divider: { height: 1, marginVertical: 7, backgroundColor: "#E8ECFA" }, resultLabel: { color: "#16254A", fontSize: 14, fontWeight: "900" }, refund: { color: "#536DFE", fontSize: 18, fontWeight: "900" }, danger: { color: "#C43E32", fontWeight: "900" },
+  label: { marginTop: 8, marginBottom: 5, color: "#16254A", fontSize: 12, fontWeight: "800" }, dateButton: { minHeight: 48, height: 48, paddingHorizontal: 12, borderColor: "#D8E0F4", borderRadius: 11 }, dateText: { color: "#16254A", fontSize: 14, fontWeight: "500" }, info: { marginTop: 1, color: "#647394", fontSize: 11, lineHeight: 16 }, error: { marginTop: 2, padding: 11, borderWidth: 1, borderColor: "#F2C5CC", borderRadius: 11, color: "#A62F43", backgroundColor: "#FFF0F4", fontSize: 12, fontWeight: "700" }, saveButton: { minHeight: 48, marginTop: 2, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "#536DFE", elevation: 2 }, saveText: { color: "#FFF", fontWeight: "900", fontSize: 13 }, disabled: { opacity: 0.5 },
 });

@@ -4,11 +4,13 @@
     "slug": "rent-management-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
+    "backgroundColor": "#F6F8F7",
     "icon": "./assets/images/icon.png",
     "scheme": "rentmanagementmobile",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "backgroundColor": "#F6F8F7"
     },
     "android": {
       "adaptiveIcon": {
@@ -26,6 +28,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-system-ui",
       [
         "expo-splash-screen",
         {

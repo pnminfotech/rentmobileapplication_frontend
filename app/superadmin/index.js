@@ -29,6 +29,7 @@ import {
   LogOut,
   Menu,
   MoreVertical,
+  MessageSquare,
   Phone,
   Plus,
   RefreshCw,
@@ -365,9 +366,15 @@ function KpiTile({
   color,
   bg,
   style,
+  onPress,
 }) {
   return (
-    <View style={[styles.kpiTile, style]}>
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
+      style={({ pressed }) => [styles.kpiTile, style, pressed && onPress && styles.pressed]}
+    >
       <IconBox
         Icon={Icon}
         color={color}
@@ -391,7 +398,7 @@ function KpiTile({
           color={COLORS.muted}
         />
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 function QuickAction({
@@ -1000,6 +1007,10 @@ export default function SuperAdminScreen() {
     value={dashboard?.organizations?.total || 0}
     color="#34789A"
     bg="#E7F3F8"
+    onPress={() => {
+      setActiveTab("organizations");
+      setFilter("all");
+    }}
   />
 
   <KpiTile
@@ -1105,7 +1116,7 @@ export default function SuperAdminScreen() {
     )}
   </View>
 </View>
-      {!highestTrendAmount ? <Text style={styles.revenueEmptyText}>No successful subscription payments recorded in the last 6 months.</Text> : null}
+      {!highestTrendAmount ? <Text style={styles.revenueEmptyText}>No payment in the last 6 months.</Text> : null}
       <View style={styles.revenueGrowthBox}>
         <View style={styles.revenueGrowthIcon}>
           <BadgeIndianRupee
@@ -1409,6 +1420,14 @@ export default function SuperAdminScreen() {
               <View style={styles.moreCopy}>
                 <Text style={styles.moreText}>Notifications</Text>
                 <Text style={styles.moreSubText}>Manage your alerts</Text>
+              </View>
+              <ChevronRight size={25} color={COLORS.blue} />
+            </Pressable>
+            <Pressable onPress={() => router.push("/superadmin/grievances")} style={styles.moreRow}>
+              <View style={styles.moreIconBox}><MessageSquare size={27} color={COLORS.blue} /></View>
+              <View style={styles.moreCopy}>
+                <Text style={styles.moreText}>Tenant Grievances</Text>
+                <Text style={styles.moreSubText}>Review and respond to tenant issues</Text>
               </View>
               <ChevronRight size={25} color={COLORS.blue} />
             </Pressable>

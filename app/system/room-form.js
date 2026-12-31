@@ -193,7 +193,7 @@ const [bedCategory, setBedCategory] = useState("Standard");
 
       {propertyType === "bed" ? <>
         <Text style={styles.label}>Room category</Text>
-        <TextInput value={roomCategory} onChangeText={setRoomCategory} placeholder="Example: Premium / Economy" style={styles.input} />
+        <TextInput value={roomCategory} onChangeText={setRoomCategory} placeholder="Premium / Economy" style={styles.input} />
       </> : null}
 
       <View style={styles.switchRow}>

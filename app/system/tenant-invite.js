@@ -334,7 +334,7 @@ export default function TenantInviteScreen() {
           </View>
           {form.hasCanteen ? (
             <>
-              {!canteenSettings?.isConfigured ? <View style={styles.configWarning}><Text style={styles.configWarningText}>Meal service settings are not configured yet.</Text><Pressable onPress={() => router.push("/system/canteen-settings")} style={styles.configButton}><Text style={styles.configButtonText}>Set up meal service</Text></Pressable></View> : null}
+              {!canteenSettings?.isConfigured ? <View style={styles.configWarning}><Text style={styles.configWarningText}>Meal service settings are not configured yet.</Text><Pressable onPress={() => router.push({ pathname: "/system/canteen-settings", params: { returnTo: "/system/tenant-invite" } })} style={styles.configButton}><Text style={styles.configButtonText}>Set up meal service</Text></Pressable></View> : null}
               <Text style={styles.label}>Canteen billing plan</Text>
               <View style={styles.segment}>
                 {canteenPlans.map((plan) => (
@@ -370,11 +370,11 @@ export default function TenantInviteScreen() {
             <Field required label="No. of Family Members" value={form.familyMembers} onChangeText={(familyMembers) => updateForm({ familyMembers: familyMembers.replace(/\D/g, "").slice(0, 3) })} keyboardType="number-pad" placeholder="Enter family members count" />
             <Field required label="Company Address / College" value={form.companyAddress} onChangeText={(companyAddress) => updateForm({ companyAddress })} />
             <FormDateField label="Date of Joining College / Company *" value={form.dateOfJoiningCollege} onChange={(dateOfJoiningCollege) => updateForm({ dateOfJoiningCollege })} />
-          </> : <Field required label="What are you selling/doing in shop" value={form.shopBusiness} onChangeText={(shopBusiness) => updateForm({ shopBusiness })} multiline placeholder="Example: Grocery, mobile repair, salon, tailoring..." />}
+          </> : <Field required label="What are you selling/doing in shop" value={form.shopBusiness} onChangeText={(shopBusiness) => updateForm({ shopBusiness })} multiline placeholder="Grocery, mobile repair, salon, tailoring..." />}
           <FormDateField label={isShop ? "Date of Birth" : "Date of Birth *"} value={form.dob} onChange={(dob) => updateForm({ dob })} maximumDate={new Date()} />
         </> : null}
         <View style={styles.rentRow}><Text style={styles.rentLabel}>Monthly rent</Text><Text style={styles.rentValue}>Rs. {selected?.bed?.price || 0}</Text></View>
-        <Field required label="Deposit amount" value={form.depositAmount} onChangeText={(depositAmount) => updateForm({ depositAmount: depositAmount.replace(/[^\d.]/g, "") })} keyboardType="numeric" placeholder="Example: 10000" />
+        <Field required label="Deposit amount" value={form.depositAmount} onChangeText={(depositAmount) => updateForm({ depositAmount: depositAmount.replace(/[^\d.]/g, "") })} keyboardType="numeric" placeholder="10000" />
         <Text style={styles.label}>Payment cycle</Text>
         <View style={styles.segment}>
           {FIRST_RENT_OPTIONS.map((option) => (

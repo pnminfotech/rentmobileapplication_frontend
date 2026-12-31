@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -25,12 +25,16 @@ const COLORS = {
   danger: "#B42318",
 };
 
-export default function AssistantChat() {
+export default function AssistantChat({ openRequest = 0 }) {
   const [visible, setVisible] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (openRequest > 0) setVisible(true);
+  }, [openRequest]);
 
   async function sendQuestion() {
     const value = question.trim();

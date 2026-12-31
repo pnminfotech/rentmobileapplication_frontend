@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -45,7 +46,8 @@ export default function ResetPasswordScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="none" automaticallyAdjustKeyboardInsets>
       <View style={styles.form}>
         <Text style={styles.title}>Reset password</Text>
         <Text style={styles.subtitle}>
@@ -57,6 +59,7 @@ export default function ResetPasswordScreen() {
             value={token}
             onChangeText={setToken}
             placeholder="Reset token"
+            placeholderTextColor={colors.muted}
             autoCapitalize="none"
             style={styles.input}
           />
@@ -65,6 +68,7 @@ export default function ResetPasswordScreen() {
           value={password}
           onChangeText={setPassword}
           placeholder="New password"
+          placeholderTextColor={colors.muted}
           secureTextEntry
           style={styles.input}
         />
@@ -72,6 +76,7 @@ export default function ResetPasswordScreen() {
           value={confirmPassword}
           onChangeText={setConfirmPassword}
           placeholder="Confirm new password"
+          placeholderTextColor={colors.muted}
           secureTextEntry
           style={styles.input}
         />
@@ -87,16 +92,18 @@ export default function ResetPasswordScreen() {
           <Text style={styles.backText}>{message ? "Go to sign in" : "Back to sign in"}</Text>
         </Pressable>
       </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, justifyContent: "center", padding: 24, backgroundColor: colors.background },
+  screen: { flex: 1, backgroundColor: colors.background },
+  scrollContent: { flexGrow: 1, justifyContent: "center", padding: 24 },
   form: { width: "100%", maxWidth: 420, alignSelf: "center" },
   title: { color: colors.text, fontSize: 30, fontWeight: "700" },
   subtitle: { marginTop: 6, marginBottom: 28, color: colors.muted, fontSize: 15 },
-  input: { height: 50, marginBottom: 14, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface, fontSize: 16 },
+  input: { height: 50, marginBottom: 14, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface, color: colors.text, fontSize: 16 },
   error: { marginBottom: 12, color: colors.danger },
   message: { marginBottom: 12, color: colors.success, lineHeight: 20 },
   button: { height: 50, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: colors.primary },

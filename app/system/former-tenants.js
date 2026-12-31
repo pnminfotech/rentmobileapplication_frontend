@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -10,12 +11,13 @@ import { Archive, ArrowLeft, Check, ChevronDown, FileDown, FileText, RotateCcw, 
 import { getRooms } from "../../src/api/roomApi";
 import { getSystemDashboard } from "../../src/api/saasApi";
 import { getArchivedTenants, getTenants, restoreTenant } from "../../src/api/tenantApi";
-import { formatTenantUnit, formatVacancyMeta, formatVacancyTitle, normalizePropertyType, propertyTypeFromTenant, stackedPropertyLabel, unitTypeLabel } from "../../src/utils/unitLabels";
+import { formatTenantUnit, formatVacancyMeta, formatVacancyTitle, normalizePropertyType, propertyTypeFromTenant, unitTypeLabel } from "../../src/utils/unitLabels";
 import { allowedUnitTypes, firstAllowedType, isTypeAllowed } from "../../src/utils/subscriptionAccess";
 import { systemColors as colors } from "../../src/theme/systemTheme";
 import { shareHtmlAsPdf } from "../../src/utils/sharePdf";
 
-const TENANT_TYPE_LABELS = { bed: "Hostel Beds", room: "Residential Rooms", shop: "Commercial Shop" };
+const TENANT_TYPE_LABELS = { bed: "Hostel", room: "Residential", shop: "Commercial" };
+const PAGE_ACCENT = "#536DFE";
 
 function formatDate(value) {
   if (!value) return "-";
@@ -25,6 +27,12 @@ function formatDate(value) {
 
 function money(value) {
   return `Rs. ${Number(value || 0).toLocaleString("en-IN")}`;
+}
+
+function cleanPaymentNote(value) {
+  return String(value || "")
+    .replace(/\s*\([a-f\d]{24}\)\s*/gi, " ")
+    .trim();
 }
 
 function escapeHtml(value) {
@@ -110,13 +118,16 @@ function rentHistoryEntries(tenant) {
       amount: money(payment.amount),
       mode: payment.paymentMode || rent.paymentMode || "-",
       utr: payment.utr || "-",
-      note: payment.note || "-",
+      note: cleanPaymentNote(payment.note) || "-",
     }));
   });
 }
 
 export default function FormerTenantsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams();
+  const returnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo || "/system/tenants";
   const [tenants, setTenants] = useState([]);
   const [activeType, setActiveType] = useState("all");
   const [unitAccess, setUnitAccess] = useState(null);
@@ -160,15 +171,6 @@ export default function FormerTenantsScreen() {
       .filter((tenant) => activeType === "all" || propertyTypeFromTenant(tenant) === activeType)
       .filter((tenant) => !needle || [tenant.name, tenant.phoneNo, tenant.roomNo, tenant.bedNo, tenant.shopName].some((value) => String(value || "").toLowerCase().includes(needle)));
   }, [activeType, query, tenants]);
-
-  const typeCounts = useMemo(() => {
-    return tenantTypes.reduce((counts, item) => {
-      counts[item.value] = item.value === "all"
-        ? tenants.length
-        : tenants.filter((tenant) => propertyTypeFromTenant(tenant) === item.value).length;
-      return counts;
-    }, {});
-  }, [tenantTypes, tenants]);
 
   const summary = useMemo(() => ({
     total: tenants.length,
@@ -260,7 +262,7 @@ export default function FormerTenantsScreen() {
           <td>${escapeHtml(money(payment.amount))}</td>
           <td>${escapeHtml(payment.paymentMode || rent.paymentMode || "-")}</td>
           <td>${escapeHtml(payment.utr || "-")}</td>
-          <td>${escapeHtml(payment.note || "-")}</td>
+          <td>${escapeHtml(cleanPaymentNote(payment.note) || "-")}</td>
           <td>${index + 1}</td>
         </tr>
       `);
@@ -403,7 +405,7 @@ export default function FormerTenantsScreen() {
         payment.amount,
         payment.paymentMode || rent.paymentMode,
         payment.utr,
-        payment.note,
+        cleanPaymentNote(payment.note),
       ]));
     });
 
@@ -468,16 +470,14 @@ export default function FormerTenantsScreen() {
 
   return (
     <View style={styles.screen}>
-      <View style={styles.content}>
-        <View style={styles.header}><Pressable onPress={() => router.replace("/system/tenants")} style={styles.iconButton}><ArrowLeft size={22} color={colors.text} /></Pressable><View><Text style={styles.title}>Former tenants</Text><Text style={styles.subtitle}>{summary.total} archived records</Text></View></View>
+      <View style={[styles.content, { paddingTop: 14 + insets.top }]}>
+        <View style={styles.header}><Pressable onPress={() => router.replace(String(returnTo))} style={styles.iconButton}><ArrowLeft size={20} color="#16254A" /></Pressable><View><Text style={styles.eyebrow}>TENANT RECORDS</Text><Text style={styles.title}>Leaved tenants</Text><Text style={styles.subtitle}>{summary.total} archived records</Text></View></View>
         <View style={styles.typeTabs}>
           {tenantTypes.map((item) => {
             const active = item.value === activeType;
-            const count = typeCounts[item.value] || 0;
             return (
               <Pressable key={item.value} onPress={() => setActiveType(item.value)} style={[styles.typeTab, active && styles.typeTabActive]}>
-                <Text style={[styles.typeTabText, active && styles.typeTabTextActive]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.72}>{stackedPropertyLabel(item.label)}</Text>
-                <Text style={[styles.typeTabCount, active && styles.typeTabTextActive]} numberOfLines={1}>{count}</Text>
+                <Text style={[styles.typeTabText, active && styles.typeTabTextActive]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>{item.label}</Text>
               </Pressable>
             );
           })}
@@ -490,14 +490,14 @@ export default function FormerTenantsScreen() {
             <View style={styles.counterItem}><Text style={styles.counterValue}>{summary.visible}</Text><Text style={styles.counterLabel}>Showing</Text></View>
           </View>
           <View style={styles.search}><Search size={18} color={colors.muted} /><TextInput value={query} onChangeText={setQuery} placeholder={`Search former ${activeTypeLabel.toLowerCase()}`} style={styles.searchInput} /></View>
-          {loading ? <View style={styles.loading}><ActivityIndicator size="large" color={colors.primary} /></View> : error ? <View style={styles.loading}><Text style={styles.error}>{error}</Text></View> : (
+          {loading ? <View style={styles.loading}><ActivityIndicator size="large" color={PAGE_ACCENT} /></View> : error ? <View style={styles.loading}><Text style={styles.error}>{error}</Text></View> : (
             <View style={styles.list}>
               {!visible.length ? <View style={styles.empty}><Archive size={32} color={colors.subtle} /><Text style={styles.emptyTitle}>No former tenants</Text></View> : null}
               {visible.map((tenant) => {
                 const settlement = tenant.leaveSettlement || {};
                 const undoAllowed = canUndoTenant(tenant);
                 const deadline = undoDeadline(tenant);
-                return <View key={tenant._id} style={styles.row}><Pressable onPress={() => { setDetailsTenant(tenant); setHistoryOpen(false); }} style={styles.rowMain}><View style={styles.rowTop}><View style={styles.info}><Text style={styles.name}>{tenant.name}</Text><Text style={styles.meta}>{formatTenantUnit(tenant)}</Text></View><Text style={styles.leaveDate}>Left {formatDate(tenant.leaveDate)}</Text></View><View style={styles.settlement}><View style={styles.settlementInfo}><Text style={styles.settlementText}>Deposit refund: Rs. {Number(settlement.refundableDeposit || 0).toLocaleString("en-IN")}</Text>{deadline ? <Text style={[styles.undoWindowText, !undoAllowed && styles.undoExpiredText]}>{undoAllowed ? `Undo till ${formatDate(deadline)}` : `Undo expired on ${formatDate(deadline)}`}</Text> : null}</View></View></Pressable><View style={styles.rowActions}><Pressable disabled={reportingId === String(tenant._id)} onPress={() => downloadTenantReport(tenant)} style={[styles.reportButton, reportingId === String(tenant._id) && styles.disabled]}>{reportingId === String(tenant._id) ? <ActivityIndicator size="small" color={colors.primary} /> : <FileText size={16} color={colors.primary} />}<Text style={styles.undoText}>PDF</Text></Pressable><Pressable disabled={sheetingId === String(tenant._id)} onPress={() => downloadTenantSheet(tenant)} style={[styles.reportButton, sheetingId === String(tenant._id) && styles.disabled]}>{sheetingId === String(tenant._id) ? <ActivityIndicator size="small" color={colors.primary} /> : <FileDown size={16} color={colors.primary} />}<Text style={styles.undoText}>Sheet</Text></Pressable><Pressable disabled={!undoAllowed || restoringId === String(tenant._id)} onPress={() => openRestoreFlow(tenant)} style={[styles.undoButton, (!undoAllowed || restoringId === String(tenant._id)) && styles.disabled]}>{restoringId === String(tenant._id) ? <ActivityIndicator size="small" color={colors.primary} /> : <RotateCcw size={16} color={colors.primary} />}<Text style={styles.undoText}>Undo</Text></Pressable></View></View>;
+                return <View key={tenant._id} style={styles.row}><Pressable onPress={() => { setDetailsTenant(tenant); setHistoryOpen(false); }} style={styles.rowMain}><View style={styles.rowTop}><View style={styles.info}><Text style={styles.name}>{tenant.name}</Text><Text style={styles.meta}>{formatTenantUnit(tenant)}</Text></View><Text style={styles.leaveDate}>Left {formatDate(tenant.leaveDate)}</Text></View><View style={styles.settlement}><View style={styles.settlementInfo}><Text style={styles.settlementText}>Deposit refund: Rs. {Number(settlement.refundableDeposit || 0).toLocaleString("en-IN")}</Text>{deadline ? <Text style={[styles.undoWindowText, !undoAllowed && styles.undoExpiredText]}>{undoAllowed ? `Undo till ${formatDate(deadline)}` : `Undo expired on ${formatDate(deadline)}`}</Text> : null}</View></View></Pressable><View style={styles.rowActions}><Pressable disabled={reportingId === String(tenant._id)} onPress={() => downloadTenantReport(tenant)} style={[styles.reportButton, reportingId === String(tenant._id) && styles.disabled]}>{reportingId === String(tenant._id) ? <ActivityIndicator size="small" color={PAGE_ACCENT} /> : <FileText size={16} color={PAGE_ACCENT} />}<Text style={styles.undoText}>PDF</Text></Pressable><Pressable disabled={sheetingId === String(tenant._id)} onPress={() => downloadTenantSheet(tenant)} style={[styles.reportButton, sheetingId === String(tenant._id) && styles.disabled]}>{sheetingId === String(tenant._id) ? <ActivityIndicator size="small" color={PAGE_ACCENT} /> : <FileDown size={16} color={PAGE_ACCENT} />}<Text style={styles.undoText}>Sheet</Text></Pressable><Pressable disabled={!undoAllowed || restoringId === String(tenant._id)} onPress={() => openRestoreFlow(tenant)} style={[styles.undoButton, (!undoAllowed || restoringId === String(tenant._id)) && styles.disabled]}>{restoringId === String(tenant._id) ? <ActivityIndicator size="small" color={PAGE_ACCENT} /> : <RotateCcw size={16} color={PAGE_ACCENT} />}<Text style={styles.undoText}>Undo</Text></Pressable></View></View>;
               })}
             </View>
           )}
@@ -589,7 +589,7 @@ export default function FormerTenantsScreen() {
               <Text style={styles.selectValue}>{restoreModal.vacancies[restoreModal.selectedIndex] ? `${formatVacancyTitle(restoreModal.vacancies[restoreModal.selectedIndex].unit)} | ${formatVacancyMeta(restoreModal.vacancies[restoreModal.selectedIndex].unit, restoreModal.vacancies[restoreModal.selectedIndex].bed)}` : "No vacant unit"}</Text>
               <ChevronDown size={18} color={colors.muted} />
             </Pressable>
-            {restoreModal.showOptions ? <View style={styles.options}>{restoreModal.vacancies.map((vacancy, index) => <Pressable key={`${vacancy.unit._id}-${vacancy.bed?.bedNo || index}`} onPress={() => setRestoreModal((current) => ({ ...current, selectedIndex: index, showOptions: false }))} style={[styles.option, index === restoreModal.selectedIndex && styles.optionSelected]}><View style={styles.optionText}><Text style={styles.optionTitle}>{unitTypeLabel(vacancy.unit)} | {vacancy.unit.category}</Text><Text style={styles.optionMeta}>{formatVacancyMeta(vacancy.unit, vacancy.bed)}</Text></View>{index === restoreModal.selectedIndex ? <Check size={18} color={colors.primary} /> : null}</Pressable>)}</View> : null}
+            {restoreModal.showOptions ? <View style={styles.options}>{restoreModal.vacancies.map((vacancy, index) => <Pressable key={`${vacancy.unit._id}-${vacancy.bed?.bedNo || index}`} onPress={() => setRestoreModal((current) => ({ ...current, selectedIndex: index, showOptions: false }))} style={[styles.option, index === restoreModal.selectedIndex && styles.optionSelected]}><View style={styles.optionText}><Text style={styles.optionTitle}>{unitTypeLabel(vacancy.unit)} | {vacancy.unit.category}</Text><Text style={styles.optionMeta}>{formatVacancyMeta(vacancy.unit, vacancy.bed)}</Text></View>{index === restoreModal.selectedIndex ? <Check size={18} color={PAGE_ACCENT} /> : null}</Pressable>)}</View> : null}
             <View style={styles.modalActions}>
               <Pressable onPress={() => setRestoreModal({ visible: false, tenant: null, vacancies: [], selectedIndex: 0, oldOccupied: false, showOptions: false })} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
               <Pressable disabled={!restoreModal.vacancies[restoreModal.selectedIndex] || Boolean(restoringId)} onPress={() => restoreNow(restoreModal.tenant, allocationFromVacancy(restoreModal.vacancies[restoreModal.selectedIndex]))} style={[styles.restoreButton, (!restoreModal.vacancies[restoreModal.selectedIndex] || Boolean(restoringId)) && styles.disabled]}>{restoringId ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.restoreText}>Restore</Text>}</Pressable>
@@ -602,21 +602,20 @@ export default function FormerTenantsScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center", padding: 18 }, header: { flexDirection: "row", alignItems: "center", marginBottom: 14, backgroundColor: colors.background }, scrollContent: { paddingBottom: 36 }, iconButton: { width: 44, height: 44, marginRight: 7, alignItems: "center", justifyContent: "center" }, title: { color: colors.text, fontSize: 24, fontWeight: "700" }, subtitle: { marginTop: 3, color: colors.muted, fontSize: 12 },
-  search: { height: 48, marginTop: 10, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, searchInput: { flex: 1, height: "100%", marginLeft: 8 }, loading: { flex: 1, alignItems: "center", justifyContent: "center" }, list: { paddingTop: 12, paddingBottom: 36, gap: 8 },
-  typeTabs: { marginBottom: 12, flexDirection: "row", padding: 4, borderRadius: 7, backgroundColor: colors.border },
-  typeTab: { flex: 1, minWidth: 0, minHeight: 58, paddingHorizontal: 3, paddingVertical: 5, alignItems: "center", justifyContent: "center", borderRadius: 5 },
-  typeTabActive: { backgroundColor: colors.surface },
-  typeTabText: { width: "100%", color: colors.muted, fontSize: 11, lineHeight: 14, fontWeight: "700", textAlign: "center" },
-  typeTabTextActive: { color: colors.primary },
-  typeTabCount: { width: "100%", marginTop: 2, color: colors.subtle, fontSize: 11, fontWeight: "700", textAlign: "center" },
-  counterTitle: { marginBottom: 7, color: colors.muted, fontSize: 13, fontWeight: "800" }, counterBar: { minHeight: 70, padding: 10, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 8, backgroundColor: colors.primarySoft }, counterItem: { flex: 1, alignItems: "center" }, counterValue: { color: colors.text, fontSize: 14, fontWeight: "800" }, counterLabel: { marginTop: 4, color: colors.muted, fontSize: 10, fontWeight: "600" }, counterDivider: { width: 1, height: 36, backgroundColor: colors.border }, green: { color: colors.success }, red: { color: colors.danger },
-  row: { borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, rowMain: { padding: 13 }, rowTop: { flexDirection: "row", alignItems: "center" }, info: { flex: 1, minWidth: 0, paddingRight: 8 }, name: { color: colors.text, fontWeight: "700" }, meta: { marginTop: 4, color: colors.muted, fontSize: 11 }, leaveDate: { color: colors.muted, fontSize: 11 }, settlement: { marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: colors.surfaceSoft }, settlementInfo: { flex: 1 }, settlementText: { color: colors.success, fontSize: 11, fontWeight: "600" }, undoWindowText: { marginTop: 5, color: colors.muted, fontSize: 10, fontWeight: "600" }, undoExpiredText: { color: colors.danger }, due: { marginTop: 3, color: colors.danger, fontSize: 11, fontWeight: "700" },
-  rowActions: { marginTop: 11, flexDirection: "row", alignItems: "center", gap: 8 }, reportButton: { flex: 1, minHeight: 40, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, undoButton: { flex: 1, minHeight: 40, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.primarySoft }, undoText: { color: colors.primary, fontSize: 12, fontWeight: "700" }, disabled: { opacity: 0.55 },
-  modalBackdrop: { flex: 1, padding: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(15, 23, 42, 0.45)" }, modalCard: { width: "100%", maxWidth: 460, padding: 18, borderRadius: 10, backgroundColor: colors.surface }, detailModalCard: { width: "100%", maxWidth: 520, maxHeight: "85%", padding: 18, borderRadius: 10, backgroundColor: colors.surface }, modalTitle: { color: colors.text, fontSize: 20, fontWeight: "700" }, modalText: { marginTop: 8, marginBottom: 14, color: colors.muted, lineHeight: 20 },
-  detailHeader: { marginBottom: 10 }, detailHeaderText: { minWidth: 0 }, detailSubtitle: { marginTop: 4, color: colors.muted, fontSize: 12 }, detailScroll: { maxHeight: 520 }, detailContent: { paddingBottom: 8 }, detailRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft }, detailLabel: { color: colors.muted, fontSize: 11, fontWeight: "700" }, detailValue: { marginTop: 4, color: colors.text, fontSize: 14, fontWeight: "600" },
-  historyButton: { minHeight: 42, marginBottom: 10, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primarySoft }, historyButtonText: { color: colors.primary, fontWeight: "700" }, historySection: { marginTop: 14 }, historyTitle: { color: colors.text, fontSize: 16, fontWeight: "700", marginBottom: 10 }, historyCard: { padding: 11, marginBottom: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, historyMonth: { color: colors.text, fontSize: 14, fontWeight: "700" }, historyMeta: { marginTop: 3, color: colors.muted, fontSize: 12 }, historyEmpty: { color: colors.muted, fontSize: 13 },
-  select: { minHeight: 50, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, selectValue: { flex: 1, paddingRight: 8, color: colors.text, fontWeight: "600" }, options: { maxHeight: 260, marginTop: 6, overflow: "hidden", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, option: { minHeight: 56, padding: 11, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft }, optionSelected: { backgroundColor: colors.primarySoft }, optionText: { flex: 1 }, optionTitle: { color: colors.text, fontWeight: "700" }, optionMeta: { marginTop: 3, color: colors.muted, fontSize: 12 },
-  modalActions: { marginTop: 16, flexDirection: "row", justifyContent: "flex-end", gap: 10 }, cancelButton: { height: 44, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, cancelText: { color: colors.muted, fontWeight: "700" }, restoreButton: { height: 44, minWidth: 112, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primary }, restoreText: { color: colors.surface, fontWeight: "700" },
-  empty: { minHeight: 240, alignItems: "center", justifyContent: "center" }, emptyTitle: { marginTop: 9, color: colors.muted, fontWeight: "600" }, error: { color: colors.danger },
+  screen: { flex: 1, backgroundColor: "#F3F5FF" }, content: { flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 14 }, header: { minHeight: 66, marginBottom: 10, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", backgroundColor: "#F3F5FF" }, scrollContent: { flexGrow: 1, paddingBottom: 112, gap: 10 }, iconButton: { width: 42, height: 42, marginRight: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 13, backgroundColor: "#FFF", elevation: 2 }, eyebrow: { color: "#536DFE", fontSize: 9, fontWeight: "900", letterSpacing: 1 }, title: { marginTop: 2, color: "#16254A", fontSize: 20, fontWeight: "900" }, subtitle: { marginTop: 2, color: "#647394", fontSize: 11, fontWeight: "600" },
+  search: { minHeight: 46, marginTop: 0, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 12, backgroundColor: "#FFF" }, searchInput: { flex: 1, minHeight: 44, marginLeft: 8, color: "#1E2D50", fontSize: 13 }, loading: { flex: 1, alignItems: "center", justifyContent: "center" }, list: { paddingTop: 0, paddingBottom: 36, gap: 10 },
+  typeTabs: { marginBottom: 2, flexDirection: "row", gap: 7, padding: 3, borderRadius: 13, backgroundColor: "#E8ECFA" },
+  typeTab: { flex: 1, minWidth: 0, minHeight: 40, paddingHorizontal: 4, paddingVertical: 5, alignItems: "center", justifyContent: "center", borderRadius: 10 },
+  typeTabActive: { backgroundColor: "#536DFE", elevation: 3 },
+  typeTabText: { width: "100%", color: "#45577A", fontSize: 11, lineHeight: 14, fontWeight: "800", textAlign: "center" },
+  typeTabTextActive: { color: "#FFF" },
+  counterTitle: { marginBottom: -5, color: "#16254A", fontSize: 13, fontWeight: "900" }, counterBar: { minHeight: 68, padding: 11, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 15, backgroundColor: "#FFF", elevation: 2 }, counterItem: { flex: 1, alignItems: "center" }, counterValue: { color: "#16254A", fontSize: 17, fontWeight: "900" }, counterLabel: { marginTop: 3, color: "#647394", fontSize: 10, fontWeight: "700" }, counterDivider: { width: 1, height: 36, backgroundColor: "#DCE3F8" }, green: { color: "#12A86B" }, red: { color: "#E14A58" },
+  row: { overflow: "hidden", borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 15, backgroundColor: "#FFF", elevation: 2 }, rowMain: { padding: 12 }, rowTop: { flexDirection: "row", alignItems: "center" }, info: { flex: 1, minWidth: 0, paddingRight: 8 }, name: { color: "#16254A", fontSize: 14, fontWeight: "900" }, meta: { marginTop: 4, color: "#647394", fontSize: 11, fontWeight: "700" }, leaveDate: { color: "#647394", fontSize: 10, fontWeight: "700" }, settlement: { marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: "#E8ECFA" }, settlementInfo: { flex: 1 }, settlementText: { color: "#168654", fontSize: 11, fontWeight: "800" }, undoWindowText: { marginTop: 5, color: "#647394", fontSize: 10, fontWeight: "600" }, undoExpiredText: { color: "#E14A58" }, due: { marginTop: 3, color: "#E14A58", fontSize: 11, fontWeight: "700" },
+  rowActions: { marginTop: 0, padding: 9, flexDirection: "row", alignItems: "center", gap: 7, borderTopWidth: 1, borderTopColor: "#E8ECFA", backgroundColor: "#FBFCFF" }, reportButton: { flex: 1, minHeight: 40, paddingHorizontal: 5, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 10, backgroundColor: "#FFF" }, undoButton: { flex: 1, minHeight: 40, paddingHorizontal: 5, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderWidth: 1, borderColor: "#C8D6FF", borderRadius: 10, backgroundColor: "#E9EDFF" }, undoText: { color: "#536DFE", fontSize: 11, fontWeight: "800" }, disabled: { opacity: 0.55 },
+  modalBackdrop: { flex: 1, padding: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(16, 28, 62, 0.48)" }, modalCard: { width: "100%", maxWidth: 460, padding: 18, borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 18, backgroundColor: "#FFF" }, detailModalCard: { width: "100%", maxWidth: 520, maxHeight: "85%", padding: 18, borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 18, backgroundColor: "#FFF" }, modalTitle: { color: "#16254A", fontSize: 18, fontWeight: "900" }, modalText: { marginTop: 8, marginBottom: 14, color: "#647394", lineHeight: 20 },
+  detailHeader: { marginBottom: 10 }, detailHeaderText: { minWidth: 0 }, detailSubtitle: { marginTop: 4, color: "#647394", fontSize: 12 }, detailScroll: { maxHeight: 520 }, detailContent: { paddingBottom: 8 }, detailRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#E8ECFA" }, detailLabel: { color: "#647394", fontSize: 11, fontWeight: "700" }, detailValue: { marginTop: 4, color: "#16254A", fontSize: 14, fontWeight: "700" },
+  historyButton: { minHeight: 42, marginBottom: 10, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: "#E9EDFF" }, historyButtonText: { color: PAGE_ACCENT, fontWeight: "800" }, historySection: { marginTop: 14 }, historyTitle: { color: "#16254A", fontSize: 15, fontWeight: "900", marginBottom: 10 }, historyCard: { padding: 11, marginBottom: 8, borderWidth: 1, borderColor: "#DCE3F8", borderRadius: 12, backgroundColor: "#FFF" }, historyMonth: { color: "#16254A", fontSize: 14, fontWeight: "800" }, historyMeta: { marginTop: 3, color: "#647394", fontSize: 12 }, historyEmpty: { color: "#647394", fontSize: 13 },
+  select: { minHeight: 48, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 11, backgroundColor: "#FFF" }, selectValue: { flex: 1, paddingRight: 8, color: "#16254A", fontWeight: "700" }, options: { maxHeight: 260, marginTop: 6, overflow: "hidden", borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 11, backgroundColor: "#FFF" }, option: { minHeight: 56, padding: 11, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: "#E8ECFA" }, optionSelected: { backgroundColor: "#E9EDFF" }, optionText: { flex: 1 }, optionTitle: { color: "#16254A", fontWeight: "800" }, optionMeta: { marginTop: 3, color: "#647394", fontSize: 12 },
+  modalActions: { marginTop: 16, flexDirection: "row", justifyContent: "flex-end", gap: 10 }, cancelButton: { height: 44, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 10, backgroundColor: "#FFF" }, cancelText: { color: "#647394", fontWeight: "800" }, restoreButton: { height: 44, minWidth: 112, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: PAGE_ACCENT }, restoreText: { color: "#FFF", fontWeight: "900" },
+  empty: { minHeight: 240, alignItems: "center", justifyContent: "center" }, emptyTitle: { marginTop: 9, color: "#647394", fontWeight: "700" }, error: { color: "#C43E32" },
 });

@@ -17,7 +17,7 @@ function parseDate(value) {
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
-export default function FormDateField({ label, value, onChange, minimumDate, maximumDate, placeholder = "Select date", disabled = false }) {
+export default function FormDateField({ label, value, onChange, minimumDate, maximumDate, placeholder = "Select date", disabled = false, labelStyle, buttonStyle, textStyle }) {
   const [open, setOpen] = useState(false);
   const webInputRef = useRef(null);
   const hasValue = Boolean(value);
@@ -25,7 +25,7 @@ export default function FormDateField({ label, value, onChange, minimumDate, max
 
   return (
     <View>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, labelStyle]}>{label}</Text>
       {Platform.OS === "web" ? (
         <View style={styles.webDateWrap}>
           {createElement("input", {
@@ -44,19 +44,19 @@ export default function FormDateField({ label, value, onChange, minimumDate, max
               if (typeof webInputRef.current?.showPicker === "function") webInputRef.current.showPicker();
               else webInputRef.current?.focus();
             }}
-            style={styles.webDateButton}
+            style={[styles.webDateButton, buttonStyle]}
           >
             <CalendarDays size={19} color={colors.primary} />
-            <Text style={[styles.text, !hasValue && styles.placeholder]}>
+            <Text style={[styles.text, !hasValue && styles.placeholder, textStyle]}>
               {hasValue ? date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : placeholder}
             </Text>
           </Pressable>
         </View>
       ) : (
         <>
-          <Pressable disabled={disabled} onPress={() => setOpen(true)} style={[styles.button, disabled && styles.disabled]}>
+          <Pressable disabled={disabled} onPress={() => setOpen(true)} style={[styles.button, buttonStyle, disabled && styles.disabled]}>
             <CalendarDays size={19} color={colors.primary} />
-            <Text style={[styles.text, !hasValue && styles.placeholder]}>{hasValue ? date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : placeholder}</Text>
+            <Text style={[styles.text, !hasValue && styles.placeholder, textStyle]}>{hasValue ? date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : placeholder}</Text>
           </Pressable>
           {open ? (
             <DateTimePicker

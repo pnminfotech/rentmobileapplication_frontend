@@ -366,7 +366,7 @@ export default function BedsManageScreen() {
           )}
 
           <Text style={styles.label}>Floor</Text>
-          <TextInput value={floorNo} onChangeText={setFloorNo} placeholder="Example: Ground or 1" style={styles.input} />
+          <TextInput value={floorNo} onChangeText={setFloorNo} placeholder="Ground or 1" style={styles.input} />
 
           <View style={styles.switchRow}>
             <Text style={styles.switchLabel}>Has wing or block</Text>
@@ -376,16 +376,16 @@ export default function BedsManageScreen() {
           {hasWing ? (
             <>
               <Text style={styles.label}>Wing</Text>
-              <TextInput value={wingName} onChangeText={setWingName} placeholder="Example: A" style={styles.input} />
+              <TextInput value={wingName} onChangeText={setWingName} placeholder="A" style={styles.input} />
             </>
           ) : null}
 
           <Text style={styles.label}>Room number</Text>
-          <TextInput value={roomNo} onChangeText={setRoomNo} placeholder="Example: 101" style={styles.input} />
+          <TextInput value={roomNo} onChangeText={setRoomNo} placeholder="101" style={styles.input} />
           <Text style={styles.label}>Meter number (optional)</Text>
-          <TextInput value={meterNo} onChangeText={setMeterNo} placeholder="Example: MTR-101" style={styles.input} />
+          <TextInput value={meterNo} onChangeText={setMeterNo} placeholder="MTR-101" style={styles.input} />
           <Text style={styles.label}>Last meter reading (optional)</Text>
-          <TextInput value={lastMeterReading} onChangeText={setLastMeterReading} keyboardType="numeric" placeholder="Example: 250" style={styles.input} />
+          <TextInput value={lastMeterReading} onChangeText={setLastMeterReading} keyboardType="numeric" placeholder="250" style={styles.input} />
         </>
       )}
 
@@ -398,9 +398,9 @@ export default function BedsManageScreen() {
       </View>
 
       <Text style={styles.label}>Bed category</Text>
-      <TextInput value={bedCategory} onChangeText={setBedCategory} placeholder="Example: Standard" style={styles.input} />
+      <TextInput value={bedCategory} onChangeText={setBedCategory} placeholder="Standard" style={styles.input} />
       <Text style={styles.label}>Monthly price per bed</Text>
-      <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="Example: 5000" style={styles.input} />
+      <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="5000" style={styles.input} />
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 

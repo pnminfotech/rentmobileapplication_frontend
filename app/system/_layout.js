@@ -1,12 +1,14 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
+  Text,
   View,
 } from "react-native";
 
 import { useFocusEffect } from "expo-router/react-navigation";
-import { Tabs, useRouter } from "expo-router";
+import { Tabs, useRouter, useSegments } from "expo-router";
+import * as SystemUI from "expo-system-ui";
 
 import {
   Building2,
@@ -35,6 +37,7 @@ import {
 import {
   systemColors,
 } from "../../src/theme/systemTheme";
+import { SYSTEM_SCENE_BACKGROUNDS } from "../../src/theme/systemSceneBackgrounds";
 
 /* ============================================================
    COLORS
@@ -52,7 +55,7 @@ const SYSTEM_MUTED =
 */
 
 const SYSTEM_TAB_ACTIVE =
-  "#244f70";
+  "#1768CE";
 
 const SYSTEM_TAB_INACTIVE =
   "#68758D";
@@ -62,6 +65,30 @@ const SYSTEM_TAB_BORDER =
 
 const SYSTEM_TAB_BACKGROUND =
   "#FFFFFF";
+
+const tabLabel = (label) => {
+  function TabLabel({ color }) {
+    return (
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+        style={{
+          color,
+          fontSize: 10,
+          fontWeight: "600",
+          lineHeight: 12,
+          textAlign: "center",
+          includeFontPadding: false,
+        }}
+      >
+        {label}
+      </Text>
+    );
+  }
+  TabLabel.displayName = `TabLabel(${label})`;
+  return TabLabel;
+};
 
 /* ============================================================
    MAIN LAYOUT
@@ -73,6 +100,13 @@ export default function SystemTabsLayout() {
 
   const router =
     useRouter();
+  const segments = useSegments();
+  const activeScene = [...segments].reverse().find((segment) => SYSTEM_SCENE_BACKGROUNDS[segment]) || "index";
+  const activeCanvasColor = SYSTEM_SCENE_BACKGROUNDS[activeScene] || systemColors.screen;
+
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(activeCanvasColor).catch(() => {});
+  }, [activeCanvasColor]);
 
   const [
     checkingAccess,
@@ -83,6 +117,12 @@ export default function SystemTabsLayout() {
     unitAccess,
     setUnitAccess,
   ] = useState(null);
+
+  const refreshUnitAccess = useCallback(async (nextSource) => {
+    const latest = nextSource || await getAppBootstrap();
+    setUnitAccess(latest);
+    return latest;
+  }, []);
 
   /* ========================================================
      SYSTEM ACCESS GUARD
@@ -117,6 +157,16 @@ export default function SystemTabsLayout() {
           /* SUBSCRIPTION / ACCESS */
 
           if (
+            data.access?.needsPropertySelection
+          ) {
+            router.replace(
+              "/property-types"
+            );
+
+            return;
+          }
+
+          if (
             data.access?.needsUnitSetup
           ) {
             router.replace(
@@ -127,9 +177,11 @@ export default function SystemTabsLayout() {
           }
 
           if (
-            data.access?.expired ||
-            data.access?.needsPayment ||
-            !data.access?.canUseSystem
+            !data.access?.readOnly && (
+              data.access?.expired ||
+              data.access?.needsPayment ||
+              !data.access?.canUseSystem
+            )
           ) {
             router.replace(
               "/subscription-expired"
@@ -201,9 +253,10 @@ export default function SystemTabsLayout() {
   return (
     <SystemAccessProvider
       source={unitAccess}
+      refreshAccess={refreshUnitAccess}
     >
       <Tabs
-        screenOptions={{
+        screenOptions={({ route }) => ({
           /* HEADER */
 
           headerShown: false,
@@ -211,11 +264,10 @@ export default function SystemTabsLayout() {
           /* PAGE */
 
           sceneStyle: {
-            // Keep every system page below the device status bar consistently.
-            paddingTop: insets.top,
-
-            backgroundColor:
-              systemColors.screen,
+            // Extend each route's own page/header canvas under the device
+            // status bar, while retaining the safe inset for page content.
+            paddingTop: route.name === "index" ? 0 : insets.top,
+            backgroundColor: SYSTEM_SCENE_BACKGROUNDS[route.name] || systemColors.screen,
           },
 
           /* COLORS */
@@ -231,6 +283,8 @@ export default function SystemTabsLayout() {
           ================================================== */
 
           tabBarStyle: {
+            width: "100%",
+
             /*
               Sticky to bottom.
               No floating card.
@@ -270,7 +324,7 @@ export default function SystemTabsLayout() {
                 7
               ),
 
-            paddingHorizontal: 8,
+            paddingHorizontal: 2,
 
             /*
               Plain footer.
@@ -314,11 +368,16 @@ export default function SystemTabsLayout() {
           /* TAB ITEM */
 
           tabBarItemStyle: {
+            flex: 1,
+            flexBasis: "20%",
+            minWidth: 0,
+            width: "20%",
             marginHorizontal: 0,
 
             paddingVertical: 0,
+            paddingHorizontal: 1,
 
-            borderRadius: 0,
+            borderRadius: 12,
 
             backgroundColor:
               "transparent",
@@ -327,9 +386,9 @@ export default function SystemTabsLayout() {
           /* LABEL */
 
           tabBarLabelStyle: {
-            marginTop: 2,
+            marginTop: 1,
 
-            fontSize: 11,
+            fontSize: 10,
 
             fontWeight: "600",
           },
@@ -340,15 +399,9 @@ export default function SystemTabsLayout() {
             marginTop: 1,
           },
 
-          /*
-            IMPORTANT:
-            No active background.
-            Only icon + text color change.
-          */
-
           tabBarActiveBackgroundColor:
-            "transparent",
-        }}
+            "#E6F0FF",
+        })}
       >
 
         {/* ===================================================
@@ -360,6 +413,7 @@ export default function SystemTabsLayout() {
           options={{
             title:
               "Dashboard",
+            tabBarLabel: tabLabel("Dashboard"),
 
             tabBarIcon: ({
               color,
@@ -378,6 +432,7 @@ export default function SystemTabsLayout() {
           name="units"
           options={{
             title: "Units",
+            tabBarLabel: tabLabel("Units"),
 
             tabBarIcon: ({
               color,
@@ -397,6 +452,7 @@ export default function SystemTabsLayout() {
           options={{
             title:
               "Tenants",
+            tabBarLabel: tabLabel("Tenants"),
 
             tabBarIcon: ({
               color,
@@ -415,6 +471,7 @@ export default function SystemTabsLayout() {
   name="light-bills"
   options={{
     title: "Light Bills",
+    tabBarLabel: tabLabel("Light Bills"),
 
     tabBarIcon: ({ color, size }) => (
       <Lightbulb
@@ -430,6 +487,7 @@ export default function SystemTabsLayout() {
           name="more"
           options={{
             title: "More",
+            tabBarLabel: tabLabel("More"),
 
             tabBarIcon: ({
               color,
@@ -543,11 +601,6 @@ export default function SystemTabsLayout() {
           name="tenant-details"
           options={{
             href: null,
-
-            tabBarStyle: {
-              display:
-                "none",
-            },
           }}
         />
 
@@ -674,7 +727,7 @@ export default function SystemTabsLayout() {
         <Tabs.Screen
           name="audit-history"
           options={{
-            href: null,
+            tabBarButton: () => null,
 
             tabBarStyle: {
               display:
@@ -717,15 +770,14 @@ export default function SystemTabsLayout() {
         <Tabs.Screen
           name="staff-expenses"
           options={{
-            href: null,
+            tabBarButton: () => null,
           }}
         />
 
         <Tabs.Screen
           name="staff-expense-form"
           options={{
-            href: null,
-
+            tabBarButton: () => null,
             tabBarStyle: {
               display:
                 "none",
@@ -736,14 +788,14 @@ export default function SystemTabsLayout() {
         <Tabs.Screen
           name="expenses"
           options={{
-            href: null,
+            tabBarButton: () => null,
           }}
         />
 
         <Tabs.Screen
           name="expense-form"
           options={{
-            href: null,
+            tabBarButton: () => null,
 
             tabBarStyle: {
               display:
@@ -823,7 +875,7 @@ export default function SystemTabsLayout() {
         <Tabs.Screen
           name="canteen-attendance"
           options={{
-            href: null,
+            tabBarButton: () => null,
 
             tabBarStyle: {
               display:
@@ -835,7 +887,7 @@ export default function SystemTabsLayout() {
         <Tabs.Screen
           name="canteen-settings"
           options={{
-            href: null,
+            tabBarButton: () => null,
 
             tabBarStyle: {
               display:

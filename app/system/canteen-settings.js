@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -165,16 +166,19 @@ function MoneyInput({ value, onChange }) {
 
 export default function CanteenSettingsScreen() {
   const router = useRouter();
-  const { returnTo = "/system/more" } = useLocalSearchParams();
+  const { returnTo = "/system/more", attendanceReturnTo } = useLocalSearchParams();
   const [form, setForm] = useState(EMPTY);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [savedSettings, setSavedSettings] = useState(null);
+  const [billingChangePrompt, setBillingChangePrompt] = useState("");
 
   const load = useCallback(async () => {
     try {
       setError("");
       const settings = await getCanteenSettings();
+      setSavedSettings(settings);
       setForm(normalizeForm(settings));
     } catch (err) {
       setError(
@@ -198,12 +202,7 @@ export default function CanteenSettingsScreen() {
   function toggleMode(mode) {
     setForm((current) => ({
       ...current,
-      activeModes: [
-        ...(current.activeModes.includes(mode) ? [] : [mode]),
-        ...(current.activeModes.includes("guest_meal")
-          ? ["guest_meal"]
-          : []),
-      ],
+      activeModes: [mode, ...(current.activeModes.includes("guest_meal") ? ["guest_meal"] : [])],
     }));
   }
 
@@ -237,7 +236,47 @@ export default function CanteenSettingsScreen() {
     });
   }
 
-  async function save() {
+  function save() {
+    const primary = PRIMARY_MODES.find((mode) => modeEnabled(mode.key))?.key;
+    if (!primary) {
+      setError("Choose a meal billing option.");
+      return;
+    }
+    if (primary === "per_meal" && !MEALS.some((meal) => Number(form.perMeal[meal.value]) > 0)) {
+      setError("Enter a price for at least one meal.");
+      return;
+    }
+    if (primary === "meal_package" && Number(form.mealPackage.monthlyAmount) <= 0) {
+      setError("Enter a monthly amount for the meal package.");
+      return;
+    }
+    if (primary === "meal_package" && !form.mealPackage.includedMeals.length) {
+      setError("Select at least one included meal.");
+      return;
+    }
+    if (modeEnabled("guest_meal") && !MEALS.some((meal) => Number(form.guestMeal[meal.value]) > 0)) {
+      setError("Enter a price for at least one guest meal, or turn off extra meal charges.");
+      return;
+    }
+
+    const previousPrimary = Array.isArray(savedSettings?.activeModes)
+      ? savedSettings.activeModes.find((mode) => PRIMARY_MODES.some((item) => item.key === mode))
+      : "";
+    const previousBilling = previousPrimary === "meal_package" ? savedSettings?.mealPackage?.billingMethod : "";
+    const nextBilling = primary === "meal_package" ? form.mealPackage.billingMethod : "";
+    if (savedSettings?.isConfigured && (previousPrimary !== primary || (previousBilling && nextBilling && previousBilling !== nextBilling))) {
+      const change = previousPrimary !== primary
+        ? `${PRIMARY_MODES.find((item) => item.key === previousPrimary)?.title || "Current plan"} → ${PRIMARY_MODES.find((item) => item.key === primary)?.title}`
+        : `${previousBilling === "fixed_monthly" ? "Fixed monthly" : "Attendance day wise"} → ${nextBilling === "fixed_monthly" ? "Fixed monthly" : "Attendance day wise"}`;
+      setBillingChangePrompt(change);
+      return;
+    }
+    setError("");
+    saveConfirmed();
+  }
+
+  async function saveConfirmed() {
+    if (saving) return;
     try {
       setSaving(true);
       setError("");
@@ -270,10 +309,18 @@ export default function CanteenSettingsScreen() {
       await updateCanteenSettings(payload);
       Alert.alert("Saved", "Canteen settings updated successfully.");
 
+      const attendanceOrigin = String(attendanceReturnTo || returnTo);
+      const savedReturnTo = String(returnTo) === "/system/canteen-attendance"
+        ? attendanceOrigin
+        : String(returnTo);
+
       router.replace(
         needsCanteenAttendance(payload)
-          ? "/system/canteen-attendance"
-          : String(returnTo)
+          ? {
+              pathname: "/system/canteen-attendance",
+              params: { returnTo: attendanceOrigin },
+            }
+          : savedReturnTo
       );
     } catch (err) {
       setError(
@@ -296,14 +343,25 @@ export default function CanteenSettingsScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <Modal visible={Boolean(billingChangePrompt)} transparent animationType="fade" onRequestClose={() => setBillingChangePrompt("")}>
+        <View style={styles.confirmOverlay}>
+          <View style={styles.confirmModal}>
+            <View style={styles.confirmHeader}><View style={styles.confirmIcon}><Utensils size={20} color="#3977EF" /></View><View style={styles.confirmHeaderCopy}><Text style={styles.confirmTitle}>Change billing method?</Text><Text style={styles.confirmSubtitle}>Review this change before saving</Text></View></View>
+            <View style={styles.confirmBody}><Text style={styles.confirmChange}>{billingChangePrompt}</Text><Text style={styles.confirmMessage}>New charges will use this method. Existing tenant plans and past attendance remain unchanged.</Text></View>
+            <View style={styles.confirmActions}><Pressable onPress={() => setBillingChangePrompt("")} disabled={saving} style={styles.confirmCancel}><Text style={styles.confirmCancelText}>Cancel</Text></Pressable><Pressable onPress={() => { setBillingChangePrompt(""); saveConfirmed(); }} disabled={saving} style={styles.confirmPrimary}>{saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.confirmPrimaryText}>Confirm change</Text>}</Pressable></View>
+          </View>
+        </View>
+      </Modal>
       <View style={styles.content}>
         <View style={styles.header}>
           <Pressable
             onPress={() => router.replace(String(returnTo))}
             style={styles.backButton}
           >
-            <ArrowLeft size={21} color={UI.blueDark} />
+            <ArrowLeft size={22} color={UI.navy} />
           </Pressable>
+
+          <View style={styles.headerIcon}><Utensils size={22} color="#3977EF" /></View>
 
           <View style={styles.headerText}>
             <Text style={styles.title}>Meal service setup</Text>
@@ -657,6 +715,21 @@ function MealPicker({ selected, onToggle }) {
 }
 
 const styles = StyleSheet.create({
+  confirmOverlay: { flex: 1, padding: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(16, 30, 58, 0.58)" },
+  confirmModal: { width: "100%", maxWidth: 460, overflow: "hidden", borderWidth: 1, borderColor: "#DCE5F7", borderRadius: 20, backgroundColor: "#FFFFFF", ...systemShadow },
+  confirmHeader: { minHeight: 76, paddingHorizontal: 16, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 11, backgroundColor: "#EAF1FF", borderBottomWidth: 1, borderBottomColor: "#DCE5F7" },
+  confirmIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: "#FFFFFF" },
+  confirmHeaderCopy: { flex: 1 },
+  confirmTitle: { color: "#132447", fontSize: 16, fontWeight: "900" },
+  confirmSubtitle: { marginTop: 3, color: UI.muted, fontSize: 11 },
+  confirmBody: { padding: 16 },
+  confirmChange: { padding: 12, color: "#245BB9", fontSize: 14, fontWeight: "900", borderRadius: 12, backgroundColor: "#EAF1FF" },
+  confirmMessage: { marginTop: 12, color: UI.muted, fontSize: 12, lineHeight: 18 },
+  confirmActions: { padding: 14, flexDirection: "row", justifyContent: "flex-end", gap: 9, borderTopWidth: 1, borderTopColor: "#E5EAF3", backgroundColor: "#FAFBFE" },
+  confirmCancel: { minHeight: 44, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#CAD7EF", borderRadius: 11, backgroundColor: "#FFFFFF" },
+  confirmCancelText: { color: "#245BB9", fontSize: 12, fontWeight: "800" },
+  confirmPrimary: { minHeight: 44, minWidth: 126, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: "#3977EF" },
+  confirmPrimaryText: { color: "#FFFFFF", fontSize: 12, fontWeight: "900" },
   screen: {
     flex: 1,
     backgroundColor: UI.screen,
@@ -668,6 +741,7 @@ const styles = StyleSheet.create({
     maxWidth: 760,
     alignSelf: "center",
     padding: 18,
+    paddingTop: 4,
   },
 
   loading: {
@@ -678,23 +752,32 @@ const styles = StyleSheet.create({
   },
 
   header: {
+    minHeight: 104,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 10,
-    gap: 10,
+    marginBottom: 12,
+    gap: 9,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "#D5E3FF",
+    borderRadius: 18,
+    backgroundColor: "#EAF1FF",
   },
 
   backButton: {
-    width: 42,
-    height: 42,
+    width: 36,
+    height: 36,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: UI.border,
-    borderRadius: 8,
-    backgroundColor: UI.card,
-    ...systemShadow,
+    borderColor: "#D5E3FF",
+    borderRadius: 11,
+    backgroundColor: "#FFFFFF",
   },
+
+  headerIcon: { width: 46, height: 46, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#DDEAFF" },
 
   headerText: {
     flex: 1,
@@ -702,15 +785,15 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    color: UI.navy,
-    fontSize: 30,
+    color: "#132447",
+    fontSize: 24,
     fontWeight: "900",
   },
 
   subtitle: {
     marginTop: 2,
     color: UI.muted,
-    fontSize: 14,
+    fontSize: 11,
     fontWeight: "600",
   },
 
@@ -731,7 +814,7 @@ const styles = StyleSheet.create({
     gap: 10,
     borderWidth: 1,
     borderColor: UI.border,
-    borderRadius: 8,
+    borderRadius: 15,
     backgroundColor: UI.card,
     ...systemShadow,
   },
@@ -803,7 +886,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderWidth: 1,
     borderColor: UI.border,
-    borderRadius: 8,
+    borderRadius: 14,
     backgroundColor: UI.card,
     ...systemShadow,
   },
@@ -877,7 +960,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderWidth: 1,
     borderColor: UI.border,
-    borderRadius: 8,
+    borderRadius: 15,
     backgroundColor: UI.card,
     ...systemShadow,
   },
@@ -1073,7 +1156,7 @@ const styles = StyleSheet.create({
     gap: 10,
     borderWidth: 1,
     borderColor: UI.border,
-    borderRadius: 8,
+    borderRadius: 14,
     backgroundColor: UI.card,
     ...systemShadow,
   },

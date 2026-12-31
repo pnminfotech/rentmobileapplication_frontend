@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, Check, ChevronDown } from "lucide-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Check, ChevronDown, X } from "lucide-react-native";
 
 import FormDateField, { toDateValue } from "../../src/components/FormDateField";
 import { getRooms } from "../../src/api/roomApi";
-import { getShiftRentPreview, getTenant, getTenantRentDue, getTenants, shiftTenant } from "../../src/api/tenantApi";
+import { getRentSummary, getTenant, getTenantRentDue, getTenants, shiftTenant } from "../../src/api/tenantApi";
 import { ASSIGNMENT_TYPES, filterVacanciesByType, formatTenantUnit, formatVacancyMeta, formatVacancyTitle, groupVacanciesByProperty, propertyTypeFromTenant, unitTypeLabel } from "../../src/utils/unitLabels";
 import { systemColors as colors } from "../../src/theme/systemTheme";
 
@@ -51,8 +52,23 @@ function vacanciesFor(units, tenants, currentTenant) {
   });
 }
 
+function formatMonthLabel(value) {
+  const match = String(value || "").match(/^([A-Za-z]{3})-(\d{2}|\d{4})$/);
+  if (!match) return String(value || "Due month");
+  const year = match[2].length === 2 ? `20${match[2]}` : match[2];
+  return `${match[1]} ${year}`;
+}
+
+function destinationRent(tenant, bed) {
+  const assignedRent = tenant?.tenantRentOverride
+    ? (tenant?.baseRent ?? tenant?.rentAmount ?? bed?.price ?? 0)
+    : (bed?.price || tenant?.baseRent || tenant?.rentAmount || 0);
+  return Number(assignedRent);
+}
+
 export default function TenantShiftScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id, returnTo = "/system/tenants" } = useLocalSearchParams();
   const [tenant, setTenant] = useState(null);
   const [vacancies, setVacancies] = useState([]);
@@ -60,19 +76,30 @@ export default function TenantShiftScreen() {
   const [showOptions, setShowOptions] = useState(false);
   const [effectiveDate, setEffectiveDate] = useState(toDateValue());
   const [due, setDue] = useState(0);
+  const [dueMonths, setDueMonths] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState(null);
-  const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState("");
 
   const loadData = useCallback(async () => {
     try {
       const [tenantData, units, tenants, dueData] = await Promise.all([getTenant(id), getRooms(), getTenants(), getTenantRentDue(id)]);
+      const rawDueMonths = Array.isArray(dueData.dueMonths) ? dueData.dueMonths : [];
+      const summarizedDueMonths = await Promise.all(rawDueMonths.map(async (month) => {
+        try {
+          const summary = await getRentSummary(month.month);
+          const tenantRow = (summary?.rows || []).find((row) => String(row.tenantId) === String(id));
+          return tenantRow ? { ...month, outstanding: Number(tenantRow.totalBalance ?? month.outstanding) } : month;
+        } catch {
+          return month;
+        }
+      }));
+      const visibleDueMonths = summarizedDueMonths.filter((month) => Number(month.outstanding || 0) > 0);
       setTenant(tenantData);
       setSelectedIndex(0);
       setVacancies(vacanciesFor(Array.isArray(units) ? units : [], Array.isArray(tenants) ? tenants : [], tenantData));
-      setDue(Number(dueData.totalDue || 0));
+      setDue(visibleDueMonths.reduce((total, month) => total + Number(month.outstanding || 0), 0));
+      setDueMonths(visibleDueMonths);
     } catch (err) { setError(err.response?.data?.message || "Unable to load shift options."); }
     finally { setLoading(false); }
   }, [id]);
@@ -83,20 +110,13 @@ export default function TenantShiftScreen() {
   const groupedVacancies = useMemo(() => groupVacanciesByProperty(filteredVacancies), [filteredVacancies]);
   const selected = filteredVacancies[selectedIndex];
   const typeInfo = ASSIGNMENT_TYPES.find((type) => type.value === tenantType) || ASSIGNMENT_TYPES[0];
-  useEffect(() => {
-    if (!selected || !effectiveDate) { setPreview(null); return; }
-    let active = true;
-    setPreviewing(true);
-    getShiftRentPreview(id, { targetUnitId: selected.unit._id, targetBedNo: selected.bed.bedNo, effectiveDate })
-      .then((data) => { if (active) setPreview(data); })
-      .catch(() => { if (active) setPreview(null); })
-      .finally(() => { if (active) setPreviewing(false); });
-    return () => { active = false; };
-  }, [effectiveDate, id, selected]);
+  const shiftLabel = tenantType === "room" ? "Shift Room" : tenantType === "shop" ? "Shift Shop" : "Shift Bed";
 
-  function shortDate(value) {
-    const date = new Date(value);
-    return date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+  function openLightBill() {
+    const roomId = tenant?.roomId?._id || tenant?.roomId || "";
+    const date = new Date(`${effectiveDate}T00:00:00`);
+    const month = `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()]}-${String(date.getFullYear()).slice(-2)}`;
+    router.push({ pathname: "/light-bill-form", params: { unitId: String(roomId), propertyType: tenantType, billingMonth: month, tenantId: String(id), returnTo: "/system/tenant-shift", rentReturnTo: String(returnTo || "/system/tenants") } });
   }
 
   async function saveShift() {
@@ -104,46 +124,63 @@ export default function TenantShiftScreen() {
     try {
       setSaving(true); setError("");
       await shiftTenant(id, { targetUnitId: selected.unit._id, targetBedNo: selected.bed.bedNo, effectiveDate });
-      router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } });
+      router.replace(String(returnTo || "/system/tenants"));
     } catch (err) { setError(err.response?.data?.message || "Unable to shift tenant."); }
     finally { setSaving(false); }
   }
 
-  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (loading) return <View style={[styles.loading, { paddingTop: insets.top }]}><ActivityIndicator size="large" color={colors.primary} /></View>;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} stickyHeaderIndices={[0]}>
-      <View style={styles.header}><Pressable onPress={() => router.replace({ pathname: "/system/tenant-details", params: { id, returnTo } })} style={styles.iconButton}><ArrowLeft size={22} color={colors.text} /></Pressable><View><Text style={styles.title}>Shift tenant</Text><Text style={styles.subtitle}>{tenant?.name}</Text></View></View>
-      <View style={styles.current}><Text style={styles.currentLabel}>Current assignment</Text><Text style={styles.currentValue}>{tenant?.category} | Floor {tenant?.floorNo} | {formatTenantUnit(tenant || {})}</Text><Text style={styles.currentRent}>Rent: Rs. {Number(tenant?.baseRent || 0).toLocaleString("en-IN")}</Text></View>
-      {due > 0 ? <View style={styles.warning}><Text style={styles.warningTitle}>Rent remains due</Text><Text style={styles.warningText}>Rs. {due.toLocaleString("en-IN")} remains linked to this tenant after shifting.</Text></View> : null}
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <View style={styles.headerCopy}><Text style={styles.title}>{shiftLabel} - {tenant?.name || "Tenant"}</Text><Text style={styles.subtitle}>Move to another vacant {typeInfo.label.toLowerCase()}</Text></View>
+        <Pressable onPress={() => router.replace(String(returnTo || "/system/tenants"))} style={styles.iconButton} accessibilityLabel="Close shift"><X size={20} color="#FFF" /></Pressable>
+      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.balanceCard}>
+          <View style={styles.balanceHeading}><Text style={styles.balanceTitle}>Outstanding balance</Text><Text style={styles.balanceAmount}>Rs. {due.toLocaleString("en-IN")}</Text></View>
+          <Text style={styles.balanceHint}>All unpaid charges up to the shift effective date</Text>
+        </View>
+        <View style={styles.dueCard}>
+          <Text style={styles.dueTitle}>Due by month</Text>
+          {dueMonths.length ? dueMonths.map((item, index) => <View key={`${item.month}-${index}`} style={styles.dueRow}><View style={styles.dueMonthCopy}><Text style={styles.dueMonth}>{formatMonthLabel(item.month)}</Text><Text style={styles.dueStatus}>{Number(item.paid || 0) > 0 ? "Pending" : "Due"}</Text></View><Text style={styles.dueAmount}>Rs. {Number(item.outstanding || 0).toLocaleString("en-IN")}</Text></View>) : <Text style={styles.emptyDue}>No unpaid charges before this shift date.</Text>}
+          <View style={styles.dueTotalRow}><Text style={styles.dueTotalLabel}>Total due</Text><Text style={styles.dueTotal}>{`Rs. ${due.toLocaleString("en-IN")}`}</Text></View>
+          <Pressable onPress={openLightBill} style={styles.lightBillButton}><Text style={styles.lightBillButtonText}>+ Add light bill for this tenant</Text></Pressable>
+        </View>
 
-      <Text style={styles.label}>Shift tenant to</Text>
-      <View style={styles.lockedType}><Text style={styles.lockedTypeLabel}>{typeInfo.label}</Text><Text style={styles.lockedTypeMeta}>{filteredVacancies.length} vacant destination{filteredVacancies.length === 1 ? "" : "s"} available</Text></View>
-      <Text style={styles.label}>Vacant destination</Text>
-      <Pressable onPress={() => setShowOptions((value) => !value)} disabled={!filteredVacancies.length} style={[styles.select, !filteredVacancies.length && styles.disabled]}><Text style={styles.selectValue}>{selected ? `${formatVacancyTitle(selected.unit)} | ${formatVacancyMeta(selected.unit, selected.bed)}` : "No vacant destination"}</Text><ChevronDown size={19} color={colors.muted} /></Pressable>
-      {showOptions ? <View style={styles.options}>{groupedVacancies.map((group) => <View key={group.propertyName}><Text style={styles.optionGroupTitle}>{group.propertyName}</Text>{group.vacancies.map(({ unit, bed }) => { const index = filteredVacancies.findIndex((vacancy) => String(vacancy.unit._id) === String(unit._id) && String(vacancy.bed?.bedNo || "") === String(bed?.bedNo || "")); return <Pressable key={`${unit._id}-${bed.bedNo}`} onPress={() => { setSelectedIndex(index); setShowOptions(false); }} style={[styles.option, index === selectedIndex && styles.optionSelected]}><View style={styles.optionText}><Text style={styles.optionTitle}>{unitTypeLabel(unit)}</Text><Text style={styles.optionMeta}>{formatVacancyMeta(unit, bed)}</Text></View>{index === selectedIndex ? <Check size={18} color={colors.primary} /> : null}</Pressable>; })}</View>)}</View> : null}
-      {!filteredVacancies.length ? <Text style={styles.emptyText}>No vacant {typeInfo.label.toLowerCase()} available right now.</Text> : null}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>{tenantType === "room" ? "Select Vacant Room" : tenantType === "shop" ? "Select Vacant Shop" : "Select Vacant Bed"}</Text>
+          <Pressable onPress={() => setShowOptions((value) => !value)} disabled={!filteredVacancies.length} style={[styles.select, !filteredVacancies.length && styles.disabled]}><Text style={styles.selectValue}>{selected ? `${formatVacancyTitle(selected.unit)} · ${formatVacancyMeta(selected.unit, selected.bed)}` : "No vacant destination"}</Text><ChevronDown size={18} color={colors.muted} /></Pressable>
+          {showOptions ? <View style={styles.options}>{groupedVacancies.map((group) => <View key={group.propertyName}><Text style={styles.optionGroupTitle}>{group.propertyName}</Text>{group.vacancies.map(({ unit, bed }) => { const index = filteredVacancies.findIndex((vacancy) => String(vacancy.unit._id) === String(unit._id) && String(vacancy.bed?.bedNo || "") === String(bed?.bedNo || "")); return <Pressable key={`${unit._id}-${bed.bedNo}`} onPress={() => { setSelectedIndex(index); setShowOptions(false); }} style={[styles.option, index === selectedIndex && styles.optionSelected]}><View style={styles.optionText}><Text style={styles.optionTitle}>{unitTypeLabel(unit)}</Text><Text style={styles.optionMeta}>{formatVacancyMeta(unit, bed)}</Text></View>{index === selectedIndex ? <Check size={18} color={colors.primary} /> : null}</Pressable>; })}</View>)}</View> : null}
+          {!filteredVacancies.length ? <Text style={styles.emptyText}>No vacant {typeInfo.label.toLowerCase()} available right now.</Text> : null}
+          {selected ? <View style={styles.newRent}><Text style={styles.currentRentLabel}>Destination monthly rent</Text><Text style={styles.newRentValue}>Rs. {destinationRent(tenant, selected.bed).toLocaleString("en-IN")}</Text></View> : null}
+        </View>
 
-      {selected ? <View style={styles.newRent}><Text style={styles.currentLabel}>New monthly rent</Text><Text style={styles.newRentValue}>Rs. {Number(selected.bed.price || 0).toLocaleString("en-IN")}</Text></View> : null}
-      <FormDateField label="Shift effective date" value={effectiveDate} onChange={setEffectiveDate} minimumDate={tenant?.joiningDate ? new Date(tenant.joiningDate) : undefined} maximumDate={new Date()} />
-      {previewing ? <View style={styles.previewLoading}><ActivityIndicator color={colors.primary} /><Text style={styles.previewLoadingText}>Calculating prorated rent...</Text></View> : preview ? <View style={styles.preview}><View style={styles.previewHeader}><View><Text style={styles.previewTitle}>Prorated cycle rent</Text><Text style={styles.previewCycle}>{preview.month} | {shortDate(preview.cycleStart)} to {shortDate(new Date(new Date(preview.cycleEnd).getTime() - 86400000))}</Text></View><Text style={styles.previewTotal}>Rs. {Number(preview.expected).toLocaleString("en-IN")}</Text></View>{preview.segments.map((segment, index) => <View key={`${segment.from}-${index}`} style={styles.segmentRow}><View><Text style={styles.segmentDays}>{segment.days} day{segment.days === 1 ? "" : "s"} at Rs. {Number(segment.monthlyRate).toLocaleString("en-IN")}</Text><Text style={styles.segmentDates}>{shortDate(segment.from)} to {shortDate(new Date(new Date(segment.to).getTime() - 86400000))}</Text></View><Text style={styles.segmentAmount}>Rs. {Math.round(segment.amount).toLocaleString("en-IN")}</Text></View>)}</View> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Pressable onPress={saveShift} disabled={saving || !selected} style={[styles.saveButton, (saving || !selected) && styles.disabled]}>{saving ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.saveText}>Confirm shift</Text>}</Pressable>
-    </ScrollView>
+        <View style={styles.sectionCard}>
+          <FormDateField label="Shift effective date" value={effectiveDate} onChange={setEffectiveDate} minimumDate={tenant?.joiningDate ? new Date(tenant.joiningDate) : undefined} maximumDate={new Date()} />
+        </View>
+        <View style={styles.currentAssignment}><Text style={styles.currentLabel}>Current: {formatTenantUnit(tenant || {})}</Text><Text style={styles.currentRent}>Monthly rent: Rs. {Number(tenant?.baseRent || tenant?.rentAmount || 0).toLocaleString("en-IN")}</Text></View>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+      </ScrollView>
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+        <Pressable onPress={() => router.replace(String(returnTo || "/system/tenants"))} disabled={saving} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
+        <Pressable onPress={saveShift} disabled={saving || !selected} style={[styles.saveButton, (saving || !selected) && styles.disabled]}>{saving ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveText}>Confirm shift</Text>}</Pressable>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { width: "100%", maxWidth: 640, alignSelf: "center", padding: 20, paddingBottom: 40 }, loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  header: { flexDirection: "row", alignItems: "center", marginBottom: 16, backgroundColor: colors.background }, iconButton: { width: 44, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" }, title: { color: colors.text, fontSize: 24, fontWeight: "700" }, subtitle: { marginTop: 3, color: colors.muted, fontSize: 12 },
-  current: { padding: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, currentLabel: { color: colors.muted, fontSize: 11 }, currentValue: { marginTop: 6, color: colors.text, fontWeight: "700" }, currentRent: { marginTop: 5, color: colors.primary, fontSize: 12, fontWeight: "600" },
-  warning: { marginTop: 10, padding: 12, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 7, backgroundColor: colors.dangerSoft }, warningTitle: { color: colors.danger, fontWeight: "700" }, warningText: { marginTop: 4, color: colors.muted, fontSize: 11 },
-  label: { marginTop: 16, marginBottom: 7, color: colors.muted, fontSize: 14, fontWeight: "600" }, select: { minHeight: 54, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, selectValue: { flex: 1, paddingRight: 8, color: colors.text, fontWeight: "600" },
-  lockedType: { minHeight: 58, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.primarySoft }, lockedTypeLabel: { color: colors.primaryDark, fontSize: 14, fontWeight: "800" }, lockedTypeMeta: { marginTop: 4, color: colors.muted, fontSize: 12 },
-  options: { marginTop: 6, overflow: "hidden", borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface }, option: { minHeight: 60, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft }, optionSelected: { backgroundColor: colors.primarySoft }, optionText: { flex: 1 }, optionTitle: { color: colors.text, fontWeight: "700" }, optionMeta: { marginTop: 4, color: colors.muted, fontSize: 11 },
-  optionGroupTitle: { paddingHorizontal: 13, paddingTop: 10, paddingBottom: 6, color: colors.text, fontSize: 12, fontWeight: "800", backgroundColor: colors.surfaceSoft },
-  newRent: { minHeight: 58, marginTop: 12, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 7, backgroundColor: colors.primarySoft }, newRentValue: { color: colors.primaryDark, fontSize: 17, fontWeight: "700" },
-  previewLoading: { minHeight: 56, marginTop: 12, paddingHorizontal: 14, flexDirection: "row", gap: 9, alignItems: "center", borderRadius: 7, backgroundColor: colors.primarySoft }, previewLoadingText: { color: colors.primary, fontSize: 12, fontWeight: "600" },
-  preview: { marginTop: 12, padding: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.primarySoft }, previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, previewTitle: { color: colors.primaryDark, fontWeight: "700" }, previewCycle: { marginTop: 4, color: colors.muted, fontSize: 11 }, previewTotal: { color: colors.primaryDark, fontSize: 18, fontWeight: "700" }, segmentRow: { minHeight: 50, marginTop: 10, paddingTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: colors.border }, segmentDays: { color: colors.muted, fontSize: 12, fontWeight: "600" }, segmentDates: { marginTop: 3, color: colors.muted, fontSize: 10 }, segmentAmount: { color: colors.primaryDark, fontWeight: "700" },
-  error: { marginTop: 14, color: colors.danger }, saveButton: { height: 50, marginTop: 24, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.primary }, saveText: { color: colors.surface, fontWeight: "700" }, disabled: { opacity: 0.5 },
+  screen: { flex: 1, backgroundColor: "#F3F5FF" }, scroll: { flex: 1 }, content: { width: "100%", maxWidth: 640, alignSelf: "center", padding: 14, paddingBottom: 20, gap: 11 }, loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#F3F5FF" },
+  header: { minHeight: 72, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#536DFE" }, iconButton: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,.55)", borderRadius: 12, backgroundColor: "rgba(255,255,255,.12)" }, headerCopy: { flex: 1, minWidth: 0 }, title: { color: "#FFF", fontSize: 19, fontWeight: "900" }, subtitle: { marginTop: 3, color: "#EAF0FF", fontSize: 12, fontWeight: "600" },
+  sectionCard: { padding: 13, gap: 10, borderWidth: 1, borderColor: "#DFE4FF", borderRadius: 15, backgroundColor: "#FFF" }, sectionTitle: { color: "#10265A", fontSize: 14, fontWeight: "900" },
+  balanceCard: { padding: 14, borderWidth: 1, borderColor: "#FFD9D1", borderRadius: 13, backgroundColor: "#FFF0EC" }, balanceHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, balanceTitle: { color: "#B53D32", fontSize: 14, fontWeight: "900" }, balanceAmount: { color: "#B53D32", fontSize: 18, fontWeight: "900" }, balanceHint: { marginTop: 4, color: "#826B67", fontSize: 11 },
+  dueCard: { padding: 14, borderRadius: 13, backgroundColor: "#EAF6FC" }, dueTitle: { marginBottom: 4, color: "#254968", fontSize: 13, fontWeight: "800" }, dueRow: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderBottomWidth: 1, borderBottomColor: "#C9DDE9" }, dueMonthCopy: { flex: 1 }, dueMonth: { color: "#254968", fontSize: 12, fontWeight: "700" }, dueStatus: { marginTop: 3, color: "#647B8A", fontSize: 10 }, dueAmount: { color: "#254968", fontSize: 13, fontWeight: "900" }, emptyDue: { paddingVertical: 10, color: "#647B8A", fontSize: 11 }, dueTotalRow: { minHeight: 43, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, dueTotalLabel: { color: "#254968", fontSize: 12 }, dueTotal: { color: "#254968", fontSize: 14, fontWeight: "900" }, lightBillButton: { minHeight: 36, alignSelf: "flex-start", paddingHorizontal: 10, justifyContent: "center", borderWidth: 1, borderColor: "#3977EF", borderRadius: 7, backgroundColor: "#FFF" }, lightBillButtonText: { color: "#2865D9", fontSize: 11, fontWeight: "700" },
+  currentAssignment: { paddingHorizontal: 3, paddingVertical: 5 }, currentLabel: { color: "#647394", fontSize: 11 },
+  label: { marginTop: 2, marginBottom: -4, color: "#10265A", fontSize: 12, fontWeight: "800" }, select: { minHeight: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#C9D9F8", borderRadius: 10, backgroundColor: "#FFF" }, selectValue: { flex: 1, paddingRight: 8, color: "#10265A", fontSize: 12, fontWeight: "700" },
+  lockedType: { minHeight: 52, paddingHorizontal: 12, justifyContent: "center", borderWidth: 1, borderColor: "#D8E0FF", borderRadius: 10, backgroundColor: "#EEF1FF" }, lockedTypeLabel: { color: "#536DFE", fontSize: 13, fontWeight: "900" }, lockedTypeMeta: { marginTop: 3, color: "#647394", fontSize: 10 },
+  options: { maxHeight: 280, overflow: "hidden", borderWidth: 1, borderColor: "#D8E0F4", borderRadius: 10, backgroundColor: "#FFF" }, option: { minHeight: 56, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: "#EDF0F8" }, optionSelected: { backgroundColor: "#EEF1FF" }, optionText: { flex: 1, minWidth: 0 }, optionTitle: { color: "#10265A", fontSize: 12, fontWeight: "800" }, optionMeta: { marginTop: 3, color: "#647394", fontSize: 10 }, optionGroupTitle: { paddingHorizontal: 12, paddingVertical: 8, color: "#536DFE", fontSize: 11, fontWeight: "900", backgroundColor: "#F4F6FF" },
+  newRent: { minHeight: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 10, backgroundColor: "#EEF1FF" }, newRentValue: { color: "#536DFE", fontSize: 15, fontWeight: "900" }, emptyText: { color: "#647394", fontSize: 11, lineHeight: 16 },
+  error: { color: "#D93025", fontSize: 11, fontWeight: "700" }, footer: { paddingHorizontal: 14, paddingTop: 10, flexDirection: "row", gap: 9, borderTopWidth: 1, borderTopColor: "#DFE4FF", backgroundColor: "#FFF" }, cancelButton: { flex: 1, minHeight: 46, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#C9D9F8", borderRadius: 11, backgroundColor: "#FFF" }, cancelText: { color: "#536DFE", fontSize: 13, fontWeight: "800" }, saveButton: { flex: 1.4, minHeight: 46, marginTop: 0, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: "#536DFE" }, saveText: { color: "#FFF", fontSize: 13, fontWeight: "900" }, disabled: { opacity: 0.5 },
 });

@@ -6,6 +6,11 @@ export async function getTenants() {
   return data;
 }
 
+export async function getNextTenantSerial() {
+  const { data } = await api.get("/forms/count");
+  return data?.nextSrNo ?? "";
+}
+
 export async function getTenant(tenantId) {
   const { data } = await api.get(`/form/${tenantId}`);
   return data;
@@ -13,6 +18,11 @@ export async function getTenant(tenantId) {
 
 export async function addTenantRent(tenantId, payload) {
   const { data } = await api.put(`/form/${tenantId}`, payload);
+  return data;
+}
+
+export async function allocateTenantRent(tenantId, payload) {
+  const { data } = await api.post(`/forms/${tenantId}/rent-payments/allocate`, payload);
   return data;
 }
 
@@ -146,6 +156,11 @@ export async function updateTenantDocuments(tenantId, documents, removeDocumentI
 
 export async function createTenant(payload) {
   const { data } = await api.post("/forms", payload);
+  return data;
+}
+
+export async function createQuickTenant(payload) {
+  const { data } = await api.post("/forms/quick-add", payload);
   return data;
 }
 

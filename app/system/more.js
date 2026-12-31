@@ -171,9 +171,9 @@ export default function MoreScreen() {
           <>
             <Text style={styles.sectionTitle}>Canteen</Text>
             <View style={styles.compactGrid}>
-              <CompactCard Icon={Utensils} title="Canteen settings" subtitle="Plans & meal prices" tone="amber" onPress={() => router.push("/system/canteen-settings")} />
+              <CompactCard Icon={Utensils} title="Canteen settings" subtitle="Plans & meal prices" tone="amber" onPress={() => router.push({ pathname: "/system/canteen-settings", params: { returnTo: "/system/more" } })} />
               {showCanteenAttendance ? (
-                <CompactCard Icon={Users} title="Canteen attendance" subtitle="Mark hostel meals" tone="indigo" onPress={() => router.push("/system/canteen-attendance")} />
+                <CompactCard Icon={Users} title="Canteen attendance" subtitle="Mark hostel meals" tone="indigo" onPress={() => router.push({ pathname: "/system/canteen-attendance", params: { returnTo: "/system/more" } })} />
               ) : null}
             </View>
           </>
@@ -181,7 +181,7 @@ export default function MoreScreen() {
 
         <Text style={styles.sectionTitle}>Billing & Expenses</Text>
         <View style={styles.sectionCard}>
-          <MenuRow Icon={Lightbulb} title="Light bill settings" subtitle="Electricity billing scenario" tone="amber" onPress={() => router.push("/system/light-bill-settings")} />
+          <MenuRow Icon={Lightbulb} title="Light bill settings" subtitle="Electricity billing scenario" tone="amber" onPress={() => router.push("/light-bill-settings")} />
           <MenuRow Icon={WalletCards} title="Payments" subtitle="Rent collection status" tone="blue" onPress={() => router.push("/system/payments")} />
           <MenuRow Icon={Users} title="Staff expenses" subtitle="Salary and staff payments" tone="indigo" onPress={() => router.push("/system/staff-expenses")} />
           <MenuRow Icon={ReceiptText} title="Other expenses" subtitle="Repairs, supplies and general" tone="amber" last onPress={() => router.push("/system/expenses")} />

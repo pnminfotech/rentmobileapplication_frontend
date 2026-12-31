@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -41,7 +42,8 @@ export default function ForgotPasswordScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="none" automaticallyAdjustKeyboardInsets>
       <View style={styles.form}>
         <Text style={styles.title}>Forgot password</Text>
         <Text style={styles.subtitle}>Works for superadmin and property-owner accounts.</Text>
@@ -50,6 +52,7 @@ export default function ForgotPasswordScreen() {
           value={email}
           onChangeText={setEmail}
           placeholder="registered@email.com"
+          placeholderTextColor={colors.muted}
           autoCapitalize="none"
           keyboardType="email-address"
           style={styles.input}
@@ -66,16 +69,18 @@ export default function ForgotPasswordScreen() {
           <Text style={styles.backText}>Back to sign in</Text>
         </Pressable>
       </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, justifyContent: "center", padding: 24, backgroundColor: colors.background },
+  screen: { flex: 1, backgroundColor: colors.background },
+  scrollContent: { flexGrow: 1, justifyContent: "center", padding: 24 },
   form: { width: "100%", maxWidth: 420, alignSelf: "center" },
   title: { color: colors.text, fontSize: 30, fontWeight: "700" },
   subtitle: { marginTop: 6, marginBottom: 28, color: colors.muted, fontSize: 15 },
-  input: { height: 50, marginBottom: 14, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface, fontSize: 16 },
+  input: { height: 50, marginBottom: 14, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface, color: colors.text, fontSize: 16 },
   error: { marginBottom: 12, color: colors.danger },
   message: { marginBottom: 12, color: colors.success, lineHeight: 20 },
   button: { height: 50, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: colors.primary },

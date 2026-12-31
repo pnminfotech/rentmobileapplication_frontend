@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { useFocusEffect } from "expo-router/react-navigation";
@@ -13,6 +13,7 @@ import {
   getAppBootstrap,
   getSaasPaymentStatus,
   getWalletSummary,
+  quoteReferralCode,
   requestSubscriptionRenewal,
 } from "../src/api/saasApi";
 import { clearAuthSession } from "../src/storage/authStorage";
@@ -83,6 +84,10 @@ export default function SubscriptionExpiredScreen() {
   const [wallet, setWallet] = useState(null);
   const [useWallet, setUseWallet] = useState(true);
   const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [referralCode, setReferralCode] = useState("");
+  const [appliedReferral, setAppliedReferral] = useState(null);
+  const [referralError, setReferralError] = useState("");
+  const [checkingReferral, setCheckingReferral] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -106,7 +111,7 @@ export default function SubscriptionExpiredScreen() {
 
           if (refreshedTransactionStatus === "success" || refreshedSubscriptionStatus === "active") {
             const refreshedBootstrap = await getAppBootstrap();
-            if (refreshedBootstrap?.access?.canUseSystem) {
+            if (refreshedBootstrap?.access?.canUseSystem && !refreshedBootstrap?.access?.readOnly) {
               router.replace(refreshedBootstrap.user?.role === "superadmin" ? "/superadmin" : "/system");
               return;
             }
@@ -119,12 +124,19 @@ export default function SubscriptionExpiredScreen() {
         }
       }
 
-      if (data.access?.canUseSystem) {
+      if (data.access?.canUseSystem && !data.access?.readOnly) {
         router.replace(data.user?.role === "superadmin" ? "/superadmin" : "/system");
         return;
       }
       const activePlans = Array.isArray(data?.plans) ? data.plans.filter((plan) => plan.isActive !== false) : [];
-      if (!selectedPlanId && activePlans[0]?._id) setSelectedPlanId(String(activePlans[0]._id));
+      const pendingPlanId = data.subscription?.planId?._id || data.subscription?.planId;
+      if (needsPayment && pendingPlanId) setSelectedPlanId(String(pendingPlanId));
+      else if (!selectedPlanId && activePlans[0]?._id) setSelectedPlanId(String(activePlans[0]._id));
+      if (needsPayment) {
+        setReferralCode(String(data.subscription?.pricing?.referralCode || ""));
+        setAppliedReferral(null);
+        setUseWallet(Number(data.subscription?.pricing?.walletCoinsUsed || 0) > 0);
+      }
       setBootstrap(data);
       setWallet(walletData);
     } catch (err) {
@@ -175,18 +187,27 @@ export default function SubscriptionExpiredScreen() {
   async function renewNow() {
     try {
       setRenewing(true);
+      if ((firstPaidPurchase || pendingPayment) && referralCode.trim() &&
+          referralCode.trim().toUpperCase() !== pendingReferralCode && !referralApplied) {
+        throw new Error("Apply the referral code for your selected plan before purchasing.");
+      }
       const isPendingPayment = isPendingPaymentStatus(bootstrap?.subscription?.status) || isPendingPaymentStatus(bootstrap?.organization?.status);
       const existingTransactionId =
-        isPendingPayment && bootstrap?.latestTransaction?._id
+        isPendingPayment && bootstrap?.latestTransaction?._id &&
+        ["created", "pending"].includes(String(bootstrap.latestTransaction.status || "").toLowerCase()) &&
+        (!bootstrap?.subscription?._id ||
+          String(bootstrap.latestTransaction.subscriptionId) === String(bootstrap.subscription._id))
           ? bootstrap?.latestTransaction?._id
           : null;
-      let transactionId = existingTransactionId;
+      let transactionId = checkoutOptionsChanged ? null : existingTransactionId;
 
       if (!transactionId) {
         const renewal = await requestSubscriptionRenewal({
           planId: selectedPlan?._id || selectedPlanId || undefined,
           durationMonths: selectedPlan?.durationMonths || bootstrap?.subscription?.durationMonths || 12,
           useWallet,
+          referralCode: referralApplied ? appliedReferral.referral.code : undefined,
+          ...(checkoutOptionsChanged ? { repricePending: true, referralCode: referralCode.trim() } : {}),
         });
         transactionId = renewal?.transaction?._id;
       }
@@ -195,6 +216,12 @@ export default function SubscriptionExpiredScreen() {
 
       const payment = await createSaasPayment({ transactionId });
       const provider = String(payment?.payment?.provider || "").toLowerCase();
+      if (String(payment?.payment?.status || "").toLowerCase() === "success") {
+        Alert.alert("Subscription active", "Your subscription is active.", [
+          { text: "Continue", onPress: () => router.replace("/system") },
+        ]);
+        return;
+      }
       if (provider === "mock" && payment?.payment?.mockSuccessUrl) {
         await completeMockSaasPayment(transactionId);
         Alert.alert(isPendingPayment ? "Activated" : "Renewed", isPendingPayment ? "Subscription activated successfully." : "Subscription renewed successfully.", [
@@ -245,30 +272,74 @@ export default function SubscriptionExpiredScreen() {
     }
   }
 
+  async function applyReferral() {
+    if (!referralCode.trim() || (!pendingPayment && !checkoutPlanId)) return;
+    try {
+      setCheckingReferral(true);
+      setReferralError("");
+      const quote = await quoteReferralCode({ referralCode: referralCode.trim(), planId: checkoutPlanId });
+      setAppliedReferral({ ...quote, planId: String(checkoutPlanId), unitKey: JSON.stringify(units) });
+      setReferralCode(quote.referral.code);
+    } catch (err) {
+      setAppliedReferral(null);
+      setReferralError(err.response?.data?.message || "Unable to apply this referral code.");
+    } finally {
+      setCheckingReferral(false);
+    }
+  }
+
   if (loading) {
     return <View style={styles.loading}><ActivityIndicator size="large" color={colors.primary} /></View>;
   }
 
   const organization = bootstrap?.organization || {};
   const subscription = bootstrap?.subscription || {};
-  const units = subscription.units || {};
+  const firstPaidPurchase = !subscription.planId && Number(subscription.amount || 0) === 0 && !isPendingPaymentStatus(subscription.status);
+  const units = organization.onboardingMode === "flexible" && !organization.unitCountsConfigured && firstPaidPurchase
+    ? bootstrap?.unitUsage || {} : subscription.units || {};
   const pendingPayment = isPendingPaymentStatus(subscription.status) || isPendingPaymentStatus(organization.status);
+  const pendingReferralCode = pendingPayment ? String(subscription.pricing?.referralCode || "") : "";
   const plans = Array.isArray(bootstrap?.plans) ? bootstrap.plans.filter((plan) => plan.isActive !== false) : [];
   const selectedPlan = plans.find((plan) => String(plan._id) === String(selectedPlanId)) || plans[0] || null;
-  const renewalAmount = pendingPayment ? Number(subscription.amount || 0) : calculatePlanAmount(selectedPlan, units);
-  const walletBalance = pendingPayment ? 0 : Number(wallet?.balance || 0);
+  const checkoutPlanId = pendingPayment ? String(subscription.planId?._id || subscription.planId || "") : String(selectedPlan?._id || "");
+  const referralApplied = Boolean(appliedReferral?.referral?.code &&
+    appliedReferral.planId === checkoutPlanId &&
+    appliedReferral.unitKey === JSON.stringify(units) &&
+    referralCode.trim().toUpperCase() === appliedReferral.referral.code);
+  const referralDiscount = referralApplied ? Number(appliedReferral.pricing?.referralDiscountAmount || 0) : 0;
+  const pendingBeforeWallet = Number(subscription.amount || 0) + Number(subscription.pricing?.walletCoinsUsed || 0);
+  const pendingWithoutReferral = Number(subscription.pricing?.subtotal || 0) > 0
+    ? Math.max(0, Number(subscription.pricing.subtotal) - Number(subscription.pricing.planDiscountAmount || 0))
+    : pendingBeforeWallet + Number(subscription.pricing?.referralDiscountAmount || 0);
+  const renewalAmount = pendingPayment
+    ? referralApplied ? Number(appliedReferral.pricing?.payableAmount || 0)
+      : referralCode.trim().toUpperCase() === pendingReferralCode ? pendingBeforeWallet : pendingWithoutReferral
+    : referralApplied ? Number(appliedReferral.pricing?.payableAmount || 0) : calculatePlanAmount(selectedPlan, units);
+  const walletBalance = Number(wallet?.balance || 0);
   const walletCoinsUsed = useWallet ? Math.min(walletBalance, renewalAmount) : 0;
   const payableAmount = Math.max(0, renewalAmount - walletCoinsUsed);
+  const checkoutOptionsChanged = pendingPayment &&
+    (referralCode.trim().toUpperCase() !== pendingReferralCode ||
+      (walletBalance > 0 && useWallet !== (Number(subscription.pricing?.walletCoinsUsed || 0) > 0)));
   const pageCopy = pendingPayment
     ? {
         eyebrow: "Payment required",
         title: "Subscription payment required",
         subtitle: `${organization.name || "Your account"} needs activation payment to start.`,
-        cardText: "Complete the subscription payment to activate dashboard, tenants, payments and reports.",
+        cardText: "Review your wallet and referral options, then complete payment to activate your subscription.",
         amountLabel: "Activation amount",
         buttonText: "Complete payment",
       }
-    : {
+    : firstPaidPurchase ? {
+        eyebrow: "Free trial ended",
+        title: "Choose a plan to continue",
+        subtitle: bootstrap?.access?.readOnly
+          ? `View and download data until ${formatDate(bootstrap.access.readOnlyUntil)}. Purchase a plan to make changes.`
+          : `${organization.name || "Your account"} needs a paid plan to continue.`,
+        cardText: "Choose a plan, apply a referral code if you have one, and review the amount before payment.",
+        amountLabel: "Plan amount",
+        buttonText: "Purchase plan",
+      } : {
         eyebrow: "Subscription required",
         title: "Subscription expired",
         subtitle: `${organization.name || "Your account"} needs renewal to continue.`,
@@ -314,19 +385,19 @@ export default function SubscriptionExpiredScreen() {
 
         <View style={styles.summary}>
           <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Current status</Text><Text style={styles.summaryValue}>{subscription.status || organization.status || "-"}</Text></View>
-          <View style={styles.summaryItem}><Text style={styles.summaryLabel}>{pageCopy.amountLabel}</Text><Text style={styles.summaryValue}>{money(renewalAmount)}</Text></View>
+          <View style={styles.summaryItem}><Text style={styles.summaryLabel}>{referralApplied ? "After referral" : pageCopy.amountLabel}</Text><Text style={styles.summaryValue}>{money(renewalAmount)}</Text></View>
           <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Duration</Text><Text style={styles.summaryValue}>{pendingPayment ? subscription.durationMonths || 12 : selectedPlan?.durationMonths || 0} months</Text></View>
         </View>
 
         {!pendingPayment ? (
           <>
             <Text style={styles.planTitle}>Choose plan</Text>
-            {!plans.length ? <Text style={styles.error}>No active plans available. Please contact superadmin.</Text> : null}
+            {!plans.length ? <Text style={styles.error}>No active plans available. Please Contact Support.</Text> : null}
             <View style={styles.planList}>
               {plans.map((plan) => {
                 const active = String(selectedPlan?._id) === String(plan._id);
                 return (
-                  <Pressable key={plan._id} onPress={() => setSelectedPlanId(String(plan._id))} style={[styles.planCard, active && styles.planActive]}>
+                  <Pressable key={plan._id} onPress={() => { setSelectedPlanId(String(plan._id)); setAppliedReferral(null); setReferralError(""); }} style={[styles.planCard, active && styles.planActive]}>
                     <View style={styles.planHeader}>
                       <Text style={[styles.planName, active && styles.planTextActive]}>{plan.name || planDurationLabel(plan.durationMonths)}</Text>
                       <Text style={[styles.planAmount, active && styles.planTextActive]}>{money(calculatePlanAmount(plan, units))}</Text>
@@ -341,7 +412,7 @@ export default function SubscriptionExpiredScreen() {
           </>
         ) : null}
 
-        {!pendingPayment ? (
+        {(
           <Pressable
             onPress={() => walletBalance > 0 && setUseWallet((value) => !value)}
             disabled={!walletBalance}
@@ -361,12 +432,32 @@ export default function SubscriptionExpiredScreen() {
               <View style={[styles.toggleKnob, useWallet && walletBalance > 0 && styles.toggleKnobActive]} />
             </View>
           </Pressable>
-        ) : null}
+        )}
+
+        {(firstPaidPurchase || pendingPayment) && (
+          <View style={styles.referralCard}>
+            <Text style={styles.referralTitle}>Have a referral code?</Text>
+            <Text style={styles.referralCopy}>Apply it to your first paid plan. We’ll show its exact benefit before payment.</Text>
+            <View style={styles.referralControls}>
+              <TextInput style={styles.referralInput} value={referralCode} autoCapitalize="characters" maxLength={24} placeholder="Enter referral code" onChangeText={(value) => { setReferralCode(value.toUpperCase()); setAppliedReferral(null); setReferralError(""); }} />
+              <Pressable style={styles.referralButton} onPress={applyReferral} disabled={!referralCode.trim() || checkingReferral || (!pendingPayment && !checkoutPlanId)}>
+                <Text style={styles.referralButtonText}>{checkingReferral ? "Checking..." : "Apply code"}</Text>
+              </Pressable>
+              {Boolean(referralCode) && <Pressable style={styles.referralButton} onPress={() => { setReferralCode(""); setAppliedReferral(null); setReferralError(""); }}><Text style={styles.referralButtonText}>Clear</Text></Pressable>}
+            </View>
+            {referralApplied && <Text style={styles.referralBenefit}>Code applied. {referralDiscount > 0 ? `${appliedReferral.referral.discountPercent}% off (${money(referralDiscount)} saved).` : "This code does not discount your plan."} {appliedReferral.referral.ownerOrganizationId && Number(appliedReferral.referral.rewardCoins || 0) > 0 ? `The referrer receives ${Number(appliedReferral.referral.rewardCoins)} wallet coins after payment.` : ""}</Text>}
+            {Boolean(referralError) && <Text style={styles.error}>{referralError}</Text>}
+          </View>
+        )}
+        {pendingPayment && Boolean(subscription.pricing?.referralCode) && referralCode.trim().toUpperCase() === pendingReferralCode && !referralApplied && <Text style={styles.referralBenefit}>Current payment uses referral code {pendingReferralCode}: {money(subscription.pricing.referralDiscountAmount)} saved.</Text>}
+        {pendingPayment && <Text style={styles.referralCopy}>If your earlier payment is still processing, changes can be saved after it fails or expires.</Text>}
 
         <View style={styles.payableRow}>
           <Text style={styles.payableLabel}>Payable now</Text>
           <Text style={styles.payableValue}>{money(payableAmount)}</Text>
         </View>
+        {(referralApplied || (pendingPayment && referralCode.trim().toUpperCase() === pendingReferralCode)) && (referralApplied ? referralDiscount : Number(subscription.pricing?.referralDiscountAmount || 0)) > 0 && <Text style={styles.referralBenefit}>Referral discount: -{money(referralApplied ? referralDiscount : subscription.pricing.referralDiscountAmount)}</Text>}
+        {walletCoinsUsed > 0 && <Text style={styles.referralBenefit}>Wallet coins: -{money(walletCoinsUsed)}</Text>}
 
         <View style={styles.unitGrid}>
           <UnitBox label="Beds" value={units.beds} style={{ width: responsive.isTiny ? "100%" : "31.5%" }} />
@@ -383,7 +474,7 @@ export default function SubscriptionExpiredScreen() {
           </View>
         </View> : null}
 
-        <Pressable onPress={renewNow} disabled={renewing || (!pendingPayment && !selectedPlan)} style={[styles.primaryButton, (renewing || (!pendingPayment && !selectedPlan)) && styles.disabled]}>
+        <Pressable onPress={renewNow} disabled={renewing || checkingReferral || (!pendingPayment && !selectedPlan) || ((firstPaidPurchase || pendingPayment) && Boolean(referralCode.trim()) && referralCode.trim().toUpperCase() !== pendingReferralCode && !referralApplied)} style={[styles.primaryButton, (renewing || checkingReferral || (!pendingPayment && !selectedPlan) || ((firstPaidPurchase || pendingPayment) && Boolean(referralCode.trim()) && referralCode.trim().toUpperCase() !== pendingReferralCode && !referralApplied)) && styles.disabled]}>
           {renewing ? <ActivityIndicator color={colors.surface} /> : <><RefreshCw size={18} color={colors.surface} /><Text style={styles.primaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{pageCopy.buttonText}</Text></>}
         </Pressable>
         {/* The payment confirmation check has been intentionally removed because the screen only needs the payment action. */}
@@ -435,6 +526,14 @@ const styles = StyleSheet.create({
   walletCopy: { flex: 1, minWidth: 0 },
   walletTitle: { color: colors.text, fontSize: 13, fontWeight: "800" },
   walletText: { marginTop: 3, color: colors.muted, fontSize: 11, fontWeight: "700" },
+  referralCard: { marginTop: 12, padding: 13, borderWidth: 1, borderColor: colors.border, borderRadius: 8, backgroundColor: colors.surfaceSoft },
+  referralTitle: { color: colors.text, fontSize: 14, fontWeight: "900" },
+  referralCopy: { marginTop: 4, color: colors.muted, fontSize: 12, lineHeight: 18 },
+  referralControls: { marginTop: 10, flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  referralInput: { flexGrow: 1, minWidth: 150, height: 40, paddingHorizontal: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 7, backgroundColor: colors.surface, color: colors.text },
+  referralButton: { minHeight: 40, paddingHorizontal: 12, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.primary, borderRadius: 7, backgroundColor: colors.surface },
+  referralButtonText: { color: colors.primary, fontSize: 12, fontWeight: "800" },
+  referralBenefit: { marginTop: 9, color: colors.success || colors.primary, fontSize: 12, lineHeight: 18, fontWeight: "700" },
   toggle: { width: 46, height: 26, padding: 3, justifyContent: "center", borderRadius: 13, backgroundColor: colors.border },
   toggleActive: { backgroundColor: colors.primary },
   toggleKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },
