@@ -17,6 +17,8 @@ export const SYSTEM_SCENE_BACKGROUNDS = {
   "tenant-details": "#F3F5FF",
   "light-bill-form": "#3977EF",
   "light-bill-settings": "#F6F8F7",
+  notices: "#F6F8F7",
+  grievances: "#F6F8F7",
   "tenant-profile-light-bill": "#3977EF",
   "payment-edit": "#F6F8FB",
   "payment-receipt": "#FFFFFF",

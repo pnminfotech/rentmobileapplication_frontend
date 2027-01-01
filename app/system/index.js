@@ -22,7 +22,7 @@ import { getCanteenSettings } from "../../src/api/canteenApi";
 import { getLightBills } from "../../src/api/lightBillApi";
 import { getRooms } from "../../src/api/roomApi";
 import { getRentSummary, getTenants } from "../../src/api/tenantApi";
-import { getUnreadNotificationCount } from "../../src/api/notificationApi";
+import { getAdminActionNotificationCount } from "../../src/api/notificationApi";
 import { clearAuthSession } from "../../src/storage/authStorage";
 import { colors } from "../../src/theme/colors";
 import { normalizePropertyType, propertyTypeFromTenant } from "../../src/utils/unitLabels";
@@ -360,7 +360,7 @@ export default function SystemAdminScreen() {
 
   const loadNotifications = useCallback(async () => {
     try {
-      const data = await getUnreadNotificationCount();
+      const data = await getAdminActionNotificationCount();
       setUnreadNotifications(Number(data?.count || 0));
     } catch (_err) {
       setUnreadNotifications(0);

@@ -4,8 +4,10 @@ import { useFocusEffect } from "expo-router/react-navigation";
 import { useRouter } from "expo-router";
 import {
   BarChart3,
+  Bell,
   CalendarRange,
   ChevronRight,
+  CircleHelp,
   DatabaseBackup,
   Lightbulb,
   ReceiptText,
@@ -165,6 +167,13 @@ export default function MoreScreen() {
           <MenuRow Icon={BarChart3} title="Monthly reports" subtitle="Rent, dues and occupancy" tone="blue" onPress={() => router.push("/system/reports")} />
           <MenuRow Icon={CalendarRange} title="Custom date report" subtitle="Choose start and end date" tone="slate" onPress={() => router.push("/system/custom-reports")} />
           <MenuRow Icon={DatabaseBackup} title="Backup / export data" subtitle="Tenants, rent, bills and expenses" tone="indigo" last onPress={() => router.push("/system/backup-export")} />
+        </View>
+
+        <Text style={styles.sectionTitle}>Tenant communication</Text>
+        <View style={styles.sectionCard}>
+          <MenuRow Icon={Bell} title="Notifications" subtitle="Review requests and tenant updates" tone="blue" onPress={() => router.push("/system/notifications")} />
+          <MenuRow Icon={Bell} title="Notices" subtitle="Publish and archive tenant updates" tone="amber" onPress={() => router.push({ pathname: "/system/notices" })} />
+          <MenuRow Icon={CircleHelp} title="Grievances" subtitle="Review concerns and send replies" tone="blue" last onPress={() => router.push({ pathname: "/system/grievances" })} />
         </View>
 
         {canteenEnabled ? (

@@ -829,6 +829,20 @@ export default function SystemTabsLayout() {
         />
 
         <Tabs.Screen
+          name="notices"
+          options={{
+            tabBarButton: () => null,
+          }}
+        />
+
+        <Tabs.Screen
+          name="grievances"
+          options={{
+            tabBarButton: () => null,
+          }}
+        />
+
+        <Tabs.Screen
           name="notifications"
           options={{
             href: null,

@@ -285,6 +285,31 @@ export async function getSuperadminGrievances() {
   return Array.isArray(data) ? data : [];
 }
 
+export async function getAdminGrievances() {
+  const { data } = await api.get("/admin/grievances");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function updateAdminGrievance(id, payload) {
+  const { data } = await api.patch(`/admin/grievances/${id}`, payload);
+  return data;
+}
+
+export async function getAdminNotices() {
+  const { data } = await api.get("/saas/app/notices");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function publishAdminNotice(payload) {
+  const { data } = await api.post("/saas/app/notices", payload);
+  return data;
+}
+
+export async function archiveAdminNotice(id) {
+  const { data } = await api.delete(`/saas/app/notices/${id}`);
+  return data;
+}
+
 export async function updateSuperadminGrievance(id, payload) {
   const { data } = await api.patch(`/superadmin/grievances/${id}`, payload);
   return data;

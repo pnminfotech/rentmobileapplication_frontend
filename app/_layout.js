@@ -15,7 +15,8 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
   const activeScene = [...segments].reverse().find((segment) => SYSTEM_SCENE_BACKGROUNDS[segment]);
-  const statusBarBackground = SYSTEM_SCENE_BACKGROUNDS[activeScene] || "#F6F8F7";
+  const isTenantScene = segments.includes("tenant");
+  const statusBarBackground = isTenantScene ? "#F1F5FD" : SYSTEM_SCENE_BACKGROUNDS[activeScene] || "#F6F8F7";
 
   useEffect(() => {
     function handlePaymentUrl(url) {
@@ -45,7 +46,7 @@ export default function RootLayout() {
       {/* Match the system canvas behind the status icons. This removes the
           visible cream strip without placing page content under the status bar. */}
       <StatusBar
-        style={SYSTEM_SCENE_LIGHT_STATUS.has(activeScene) ? "light" : "dark"}
+        style={isTenantScene ? "dark" : SYSTEM_SCENE_LIGHT_STATUS.has(activeScene) ? "light" : "dark"}
         backgroundColor={statusBarBackground}
       />
 

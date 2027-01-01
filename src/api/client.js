@@ -2,7 +2,7 @@ import { create } from "axios";
 import { getAuthToken } from "../storage/authStorage";
 
 const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || "https://rentmobile-api.pnminfotech.com/api";
+  process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export const api = create({
   baseURL: API_BASE_URL,
